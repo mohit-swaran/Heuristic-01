@@ -23,14 +23,14 @@ VL53L0X_Dev_t sensor3 = { .addr = SENSOR_3_ADDR, .xshut_port = TOF3XSHUT_GPIO_Po
 MMC5983MA_t myMag;
 ISM330DHCX_Object_t ism330dhcx_obj;
 
-const float offset_x = -10.1f;
-const float offset_y = 21.00f - 5.50f;
-const float offset_z = -3.50f ;
+const float offset_x = -72.34f;
+const float offset_y = 0.12f;
+const float offset_z = -7.62f ;
 
 const float soft_iron[3][3] = {
-{  1.003f,  0.001f, -0.017f },
-{  0.001f,  1.002f,  0.005f },
-{ -0.017f,  0.005f,  0.995f }
+    {  1.003f,  0.017f, -0.000f },
+    {  0.017f,  1.010f,  0.031f },
+    { -0.000f,  0.031f,  0.989f }
 };
 
 double initial_wrld_heading = -1000.0;

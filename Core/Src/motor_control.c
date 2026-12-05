@@ -44,6 +44,16 @@ PID_Controller_t wall_pid = {
     .max_output = 2.0f // Max turn rate in rad/s
 };
 
+PID_Controller_t heading_pid = {
+    .Kp = 0.1f,          /* Start small and tune up */
+    .Ki = 0.02f,          /* Keep 0 while tuning straight-line P/D */
+    .Kd = 0.015f,         /* Light damping if needed */
+    .integral = 0.0f,
+    .prev_error = 0.0f,
+    .max_integral = 0.15f,
+    .max_output = 0.3f  /* Max speed trim (m/s) added/subtracted from base_vel */
+};
+
 robot_pose_t robot_pose = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
 
 int m = 0; //Moto State
@@ -59,7 +69,6 @@ volatile uint8_t reset_odom_flag = 0;
 volatile uint8_t system_started = 0;
 volatile bool is_robot_flipped = false;
 volatile float user_target_speed_ms = 0.0f;
-
 /* Functions -----------------------------------------------------------------*/
 
 EncoderDeltas_t Read_Encoder_Deltas(void) {
@@ -173,6 +182,8 @@ void CalcIK(float v, float ang_v, float *ang_R, float *ang_L){
 	*ang_R = (v + (ang_v * CHASSIS_LENGTH / 2.0)) ;
 	*ang_L = (v - (ang_v * CHASSIS_LENGTH / 2.0));
 }
+
+
 
 static uint32_t MapMagnitudeToPwm(int16_t abs_cmd, float cmd_max, float pwm_min, float pwm_max)
 {

@@ -27,8 +27,8 @@ extern "C" {
 #define CAL_MIN_REV_B       0.0f    /* Replace with your calibrated reverse start PWM */
 #define CAL_MAX_REV_B       4799.0f
 
-#define MAX_ACCEL_MPS2      1.0f    /* Max acceleration / deceleration (m/s^2) */
-#define MAX_JERK_MPS3       4.0f    /* Max jerk (m/s^3) for S-curve smoothing */
+#define MAX_ACCEL_MPS2      4.0f    /* Max acceleration / deceleration (m/s^2) */
+#define MAX_JERK_MPS3       20.0f    /* Max jerk (m/s^3) for S-curve smoothing */
 #define VEL_LPF_ALPHA       0.25f   /* Low-pass filter weight for measured wheel speed (0..1) */
 #define STOP_SPEED_THRESH   0.03f   /* Speed threshold (m/s) to lock zero PWM when target is 0 */
 #define TELEPLOT_DIVIDER    2       /* Print every 2 * 10ms = 20ms */     /* Print every 2 * 10ms = 20ms */
@@ -37,6 +37,7 @@ extern "C" {
 extern PID_Controller_t speed_pid_A;
 extern PID_Controller_t speed_pid_B;
 extern PID_Controller_t wall_pid;
+extern PID_Controller_t heading_pid;
 extern robot_pose_t     robot_pose;
 
 extern int              m;

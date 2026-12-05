@@ -44,6 +44,8 @@ extern TaskHandle_t telemetry_task_handler;
 extern TaskHandle_t joystick_task_handler;
 extern TaskHandle_t odometry_task_handler;
 extern TaskHandle_t motor_calibration_task_handler;
+extern TaskHandle_t heading_task_handler;
+extern TaskHandle_t motioncal_task_handler;
 
 /* Exported Function Prototypes ----------------------------------------------*/
 BaseType_t TaskHandler_Init(void);
@@ -58,6 +60,16 @@ void vLocalNavigationTask(void *parameters);
 void vTelemetryTask(void *parameters);
 void vJoystickTask(void *parameters);
 void vOdometryTask(void *parameters);
+void vHeadingTestTask(void *parameters);
+void vMotionCalTask(void *parameters);
+void vMagReadTestTask(void *parameters);
+
+
+void set_current_heading_rad(float heading_rad);
+float get_current_heading_rad(void);
+void set_target_heading_rad(float heading_rad);
+float get_target_heading_rad(void);
+
 
 #ifdef __cplusplus
 }

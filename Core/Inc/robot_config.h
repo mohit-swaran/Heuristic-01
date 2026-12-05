@@ -46,6 +46,7 @@ extern "C" {
 #define ENCODER_TICKS_PER_REV 750.0f // 410.f     // Ticks per wheel revolution
 #define METERS_TO_TICKS(v_ms) \
     ((int16_t)(((v_ms) / (M_PI * WHEEL_DIAMETER_M)) * ENCODER_TICKS_PER_REV))
+#define TICKS_TO_METER
 
 /* DWT Cycle Counter Registers -----------------------------------------------*/
 #define CoreDebug_DEMCR (*(volatile uint32_t*) 0xE000EDFC)
