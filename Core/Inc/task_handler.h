@@ -21,7 +21,6 @@ extern "C" {
 #include "robot_config.h"
 #include "sensor_manager.h"
 #include "motor_control.h"
-#include "motor_cal.h"
 #include "sys_comm.h"
 
 /* Exported FreeRTOS Queues --------------------------------------------------*/
@@ -30,8 +29,6 @@ extern QueueHandle_t xUartRxQueue;
 extern QueueHandle_t xImuQueue;
 extern QueueHandle_t xTelemetryQueue;
 extern QueueHandle_t xJoystickQueue;
-
-extern BaseType_t xStatus;
 
 /* Exported FreeRTOS Task Handles --------------------------------------------*/
 extern TaskHandle_t tof_task_handler;
@@ -42,15 +39,13 @@ extern TaskHandle_t local_navigation_task_handler;
 extern TaskHandle_t orientation_task_handler;
 extern TaskHandle_t telemetry_task_handler;
 extern TaskHandle_t joystick_task_handler;
-extern TaskHandle_t odometry_task_handler;
-extern TaskHandle_t motor_calibration_task_handler;
 extern TaskHandle_t heading_task_handler;
 extern TaskHandle_t motioncal_task_handler;
 
 /* Exported Function Prototypes ----------------------------------------------*/
 BaseType_t TaskHandler_Init(void);
 
-// FreeRTOS METHODS
+// FreeRTOS Tasks
 void tof_task(void *parameters);
 void main_task(void *parameters);
 void imu_task(void *parameters);
@@ -59,16 +54,17 @@ void vMotorController(void *parameters);
 void vLocalNavigationTask(void *parameters);
 void vTelemetryTask(void *parameters);
 void vJoystickTask(void *parameters);
-void vOdometryTask(void *parameters);
 void vHeadingTestTask(void *parameters);
 void vMotionCalTask(void *parameters);
-void vMagReadTestTask(void *parameters);
 
 
 void set_current_heading_rad(float heading_rad);
 float get_current_heading_rad(void);
 void set_target_heading_rad(float heading_rad);
 float get_target_heading_rad(void);
+void set_current_gyro_z_rads(float gyro_z_rads);
+float get_current_gyro_z_rads(void);
+void set_heading_deg(float new_deg);
 
 
 #ifdef __cplusplus
