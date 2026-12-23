@@ -32,10 +32,6 @@ extern const float offset_y;
 extern const float offset_z;
 extern const float soft_iron[3][3];
 
-extern double   initial_wrld_heading;
-extern double   relative_heading;
-extern uint16_t distance;
-
 /* Exported Function Prototypes ----------------------------------------------*/
 int32_t BSP_SPI1_WriteReg(uint16_t Addr, uint16_t Reg, uint8_t *pData, uint16_t Len);
 int32_t BSP_SPI1_ReadReg(uint16_t Addr, uint16_t Reg, uint8_t *pData, uint16_t Len);
