@@ -6,7 +6,6 @@
  */
 
 #include "motor_cal.h"
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -38,6 +37,16 @@ typedef enum {
     CAL_FINISHED
 } motor_cal_state_t;
 
+typedef struct {
+    motor_cal_state_t state;
+    int16_t cur_pwm;
+    uint8_t hit_streak;
+    uint8_t quiet_ticks;
+    uint8_t pause_ticks;
+    float peak_tps;
+    float prev_tps;
+} cal_ctx_t;
+
 volatile wheel_pwm_bounds_t g_wheelA_cal = {
     .pwm_min = 0,
     .pwm_max = PWM_CAL_MAX,
@@ -68,48 +77,123 @@ static void Cal_StopAllMotors(void)
     HAL_GPIO_WritePin(BIN2_GPIO_Port, BIN2_Pin, GPIO_PIN_RESET);
 }
 
-/* Helper: set forward or reverse direction for Motor A only; keep Motor B off */
-static void Cal_SetMotorA_Dir(int16_t pwm, bool reverse)
+/* Drive Motor A (!is_b) or Motor B (is_b) in forward/reverse while keeping the other off.
+ * Matches Move_MotorA (fwd: AIN1=SET, AIN2=RESET) and Move_MotorB (fwd: BIN1=RESET, BIN2=SET). */
+static void Cal_SetMotorDir(bool is_b, int16_t pwm, bool reverse)
 {
     if (pwm < 0) pwm = 0;
     if (pwm > PWM_CAL_MAX) pwm = PWM_CAL_MAX;
 
-    /* Motor B completely off */
-    __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, 0);
-    HAL_GPIO_WritePin(BIN1_GPIO_Port, BIN1_Pin, GPIO_PIN_RESET);
-    HAL_GPIO_WritePin(BIN2_GPIO_Port, BIN2_Pin, GPIO_PIN_RESET);
+    if (!is_b) {
+        __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, 0);
+        HAL_GPIO_WritePin(BIN1_GPIO_Port, BIN1_Pin, GPIO_PIN_RESET);
+        HAL_GPIO_WritePin(BIN2_GPIO_Port, BIN2_Pin, GPIO_PIN_RESET);
 
-    /* Motor A forward or reverse */
-    if (!reverse) {
-        HAL_GPIO_WritePin(AIN1_GPIO_Port, AIN1_Pin, GPIO_PIN_SET);
-        HAL_GPIO_WritePin(AIN2_GPIO_Port, AIN2_Pin, GPIO_PIN_RESET);
+        HAL_GPIO_WritePin(AIN1_GPIO_Port, AIN1_Pin, reverse ? GPIO_PIN_RESET : GPIO_PIN_SET);
+        HAL_GPIO_WritePin(AIN2_GPIO_Port, AIN2_Pin, reverse ? GPIO_PIN_SET : GPIO_PIN_RESET);
+        __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_3, (uint32_t)pwm);
     } else {
+        __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_3, 0);
         HAL_GPIO_WritePin(AIN1_GPIO_Port, AIN1_Pin, GPIO_PIN_RESET);
-        HAL_GPIO_WritePin(AIN2_GPIO_Port, AIN2_Pin, GPIO_PIN_SET);
+        HAL_GPIO_WritePin(AIN2_GPIO_Port, AIN2_Pin, GPIO_PIN_RESET);
+
+        HAL_GPIO_WritePin(BIN1_GPIO_Port, BIN1_Pin, reverse ? GPIO_PIN_SET : GPIO_PIN_RESET);
+        HAL_GPIO_WritePin(BIN2_GPIO_Port, BIN2_Pin, reverse ? GPIO_PIN_RESET : GPIO_PIN_SET);
+        __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, (uint32_t)pwm);
     }
-    __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_3, (uint32_t)pwm);
 }
 
-/* Helper: set forward or reverse direction for Motor B only; keep Motor A off */
-static void Cal_SetMotorB_Dir(int16_t pwm, bool reverse)
+static void Cal_ResetSweepCounters(cal_ctx_t *ctx)
 {
-    if (pwm < 0) pwm = 0;
-    if (pwm > PWM_CAL_MAX) pwm = PWM_CAL_MAX;
+    ctx->cur_pwm = PWM_CAL_START;
+    ctx->hit_streak = 0;
+    ctx->quiet_ticks = 0;
+    ctx->pause_ticks = 0;
+    ctx->peak_tps = 0.0f;
+    ctx->prev_tps = 0.0f;
+}
 
-    /* Motor A completely off */
-    __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_3, 0);
-    HAL_GPIO_WritePin(AIN1_GPIO_Port, AIN1_Pin, GPIO_PIN_RESET);
-    HAL_GPIO_WritePin(AIN2_GPIO_Port, AIN2_Pin, GPIO_PIN_RESET);
+static void Cal_StepLow(cal_ctx_t *ctx, bool is_b, bool reverse,
+                        int16_t delta, float tps,
+                        volatile int16_t *out_min, volatile int16_t *out_max,
+                        motor_cal_state_t next_high, motor_cal_state_t next_fail)
+{
+    Cal_SetMotorDir(is_b, ctx->cur_pwm, reverse);
 
-    /* Motor B forward or reverse */
-    if (!reverse) {
-        HAL_GPIO_WritePin(BIN1_GPIO_Port, BIN1_Pin, GPIO_PIN_SET);
-        HAL_GPIO_WritePin(BIN2_GPIO_Port, BIN2_Pin, GPIO_PIN_RESET);
+    if ((ctx->cur_pwm > 0) && (abs(delta) >= MIN_VALID_DELTA)) {
+        ctx->hit_streak++;
+        if (ctx->hit_streak >= CONFIRM_STEPS) {
+            int16_t start_pwm = ctx->cur_pwm - (int16_t)((CONFIRM_STEPS - 1) * PWM_STEP_LOW);
+            if (start_pwm < 1) start_pwm = 1;
+
+            *out_min = start_pwm;
+            ctx->peak_tps = tps;
+            ctx->prev_tps = tps;
+            ctx->hit_streak = 0;
+            ctx->cur_pwm = start_pwm + PWM_STEP_HIGH;
+            if (ctx->cur_pwm > PWM_CAL_MAX) ctx->cur_pwm = PWM_CAL_MAX;
+            ctx->state = next_high;
+            return;
+        }
     } else {
-        HAL_GPIO_WritePin(BIN1_GPIO_Port, BIN1_Pin, GPIO_PIN_RESET);
-        HAL_GPIO_WritePin(BIN2_GPIO_Port, BIN2_Pin, GPIO_PIN_SET);
+        ctx->hit_streak = 0;
     }
-    __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, (uint32_t)pwm);
+
+    if (ctx->cur_pwm >= PWM_CAL_MAX) {
+        *out_min = PWM_CAL_MAX;
+        *out_max = PWM_CAL_MAX;
+        Cal_StopAllMotors();
+        Cal_ResetSweepCounters(ctx);
+        ctx->state = next_fail;
+    } else {
+        ctx->cur_pwm += PWM_STEP_LOW;
+        if (ctx->cur_pwm > PWM_CAL_MAX) ctx->cur_pwm = PWM_CAL_MAX;
+    }
+}
+
+static void Cal_StepHigh(cal_ctx_t *ctx, bool is_b, bool reverse, float tps,
+                         volatile int16_t *out_min, volatile int16_t *out_max,
+                         volatile float *out_peak_tps, motor_cal_state_t next_state)
+{
+    Cal_SetMotorDir(is_b, ctx->cur_pwm, reverse);
+
+    if (tps > ctx->peak_tps) ctx->peak_tps = tps;
+
+    bool saturated = (ctx->cur_pwm > (PWM_CAL_MAX / 2)) &&
+                     (ctx->peak_tps > 1.0f) &&
+                     (tps <= ctx->prev_tps * SPEED_SAT_RATIO) &&
+                     (ctx->cur_pwm > *out_min + PWM_STEP_HIGH);
+
+    if (saturated || ctx->cur_pwm >= PWM_CAL_MAX) {
+        int16_t max_pwm = saturated ? (ctx->cur_pwm - PWM_STEP_HIGH) : PWM_CAL_MAX;
+        if (max_pwm < *out_min) max_pwm = *out_min;
+        *out_max = max_pwm;
+        *out_peak_tps = ctx->peak_tps;
+
+        Cal_StopAllMotors();
+        Cal_ResetSweepCounters(ctx);
+        ctx->state = next_state;
+    } else {
+        ctx->prev_tps = tps;
+        ctx->cur_pwm += PWM_STEP_HIGH;
+        if (ctx->cur_pwm > PWM_CAL_MAX) ctx->cur_pwm = PWM_CAL_MAX;
+    }
+}
+
+static void Cal_StepPause(cal_ctx_t *ctx, int16_t delta, motor_cal_state_t next_state)
+{
+    Cal_StopAllMotors();
+    ctx->cur_pwm = PWM_CAL_START;
+    ctx->pause_ticks++;
+    if (abs(delta) < MIN_VALID_DELTA) {
+        ctx->quiet_ticks++;
+    } else {
+        ctx->quiet_ticks = 0;
+    }
+    if ((ctx->quiet_ticks >= SETTLE_TICKS_REQ) || (ctx->pause_ticks >= SETTLE_MAX_TICKS)) {
+        Cal_ResetSweepCounters(ctx);
+        ctx->state = next_state;
+    }
 }
 
 void vMotorPwmCalibrateTask(void *parameters)
@@ -132,13 +216,7 @@ void vMotorPwmCalibrateTask(void *parameters)
     int16_t prev_cntA = (int16_t)__HAL_TIM_GET_COUNTER(&htim5);
     int16_t prev_cntB = (int16_t)__HAL_TIM_GET_COUNTER(&htim2);
 
-    motor_cal_state_t state = CAL_IDLE;
-    int16_t cur_pwm = PWM_CAL_START;
-    uint8_t hit_streak = 0;
-    uint8_t quiet_ticks = 0;
-    uint8_t pause_ticks = 0;
-    float peak_tps = 0.0f;
-    float prev_tps = 0.0f;
+    cal_ctx_t ctx = { .state = CAL_IDLE };
 
     while (1)
     {
@@ -155,347 +233,72 @@ void vMotorPwmCalibrateTask(void *parameters)
         float tpsA = (float)abs(deltaA) / dt;
         float tpsB = (float)abs(deltaB) / dt;
 
-        switch (state)
+        switch (ctx.state)
         {
             case CAL_IDLE:
                 Cal_StopAllMotors();
-                cur_pwm = PWM_CAL_START;
-                hit_streak = 0;
-                quiet_ticks = 0;
-                pause_ticks = 0;
-                peak_tps = 0.0f;
-                prev_tps = 0.0f;
-                state = CAL_A_FWD_LOW;
+                Cal_ResetSweepCounters(&ctx);
+                ctx.state = CAL_A_FWD_LOW;
                 break;
 
-            /* --- Motor A Forward Low --- */
             case CAL_A_FWD_LOW:
-                Cal_SetMotorA_Dir(cur_pwm, false);
-
-                if ((cur_pwm > 0) && (abs(deltaA) >= MIN_VALID_DELTA)) {
-                    hit_streak++;
-                    if (hit_streak >= CONFIRM_STEPS) {
-                        int16_t start_pwm = cur_pwm - (int16_t)((CONFIRM_STEPS - 1) * PWM_STEP_LOW);
-                        if (start_pwm < 1) start_pwm = 1;
-
-                        g_wheelA_cal.pwm_min = start_pwm;
-                        peak_tps = tpsA;
-                        prev_tps = tpsA;
-                        hit_streak = 0;
-                        cur_pwm = start_pwm + PWM_STEP_HIGH;
-                        if (cur_pwm > PWM_CAL_MAX) cur_pwm = PWM_CAL_MAX;
-                        state = CAL_A_FWD_HIGH;
-                        break;
-                    }
-                } else {
-                    hit_streak = 0;
-                }
-
-                if (cur_pwm >= PWM_CAL_MAX) {
-                    g_wheelA_cal.pwm_min = PWM_CAL_MAX;
-                    g_wheelA_cal.pwm_max = PWM_CAL_MAX;
-                    Cal_StopAllMotors();
-                    cur_pwm = PWM_CAL_START;
-                    hit_streak = 0;
-                    quiet_ticks = 0;
-                    pause_ticks = 0;
-                    state = CAL_A_FWD_TO_REV_PAUSE;
-                } else {
-                    cur_pwm += PWM_STEP_LOW;
-                    if (cur_pwm > PWM_CAL_MAX) cur_pwm = PWM_CAL_MAX;
-                }
+                Cal_StepLow(&ctx, false, false, deltaA, tpsA,
+                            &g_wheelA_cal.pwm_min, &g_wheelA_cal.pwm_max,
+                            CAL_A_FWD_HIGH, CAL_A_FWD_TO_REV_PAUSE);
                 break;
 
-            /* --- Motor A Forward High --- */
             case CAL_A_FWD_HIGH:
-                Cal_SetMotorA_Dir(cur_pwm, false);
-
-                if (tpsA > peak_tps) peak_tps = tpsA;
-
-                bool satAFwd = (cur_pwm > (PWM_CAL_MAX / 2)) &&
-                               (peak_tps > 1.0f) &&
-                               (tpsA <= prev_tps * SPEED_SAT_RATIO) &&
-                               (cur_pwm > g_wheelA_cal.pwm_min + PWM_STEP_HIGH);
-
-                if (satAFwd || cur_pwm >= PWM_CAL_MAX) {
-                    g_wheelA_cal.pwm_max = satAFwd ? (cur_pwm - PWM_STEP_HIGH) : PWM_CAL_MAX;
-                    if (g_wheelA_cal.pwm_max < g_wheelA_cal.pwm_min) {
-                        g_wheelA_cal.pwm_max = g_wheelA_cal.pwm_min;
-                    }
-                    g_wheelA_cal.max_ticks_per_sec = peak_tps;
-
-                    Cal_StopAllMotors();
-                    cur_pwm = PWM_CAL_START;
-                    hit_streak = 0;
-                    quiet_ticks = 0;
-                    pause_ticks = 0;
-                    peak_tps = 0.0f;
-                    prev_tps = 0.0f;
-                    state = CAL_A_FWD_TO_REV_PAUSE;
-                } else {
-                    prev_tps = tpsA;
-                    cur_pwm += PWM_STEP_HIGH;
-                    if (cur_pwm > PWM_CAL_MAX) cur_pwm = PWM_CAL_MAX;
-                }
+                Cal_StepHigh(&ctx, false, false, tpsA,
+                             &g_wheelA_cal.pwm_min, &g_wheelA_cal.pwm_max,
+                             &g_wheelA_cal.max_ticks_per_sec, CAL_A_FWD_TO_REV_PAUSE);
                 break;
 
-            /* --- Wait for Motor A to come to a stop before Reverse --- */
             case CAL_A_FWD_TO_REV_PAUSE:
-                Cal_StopAllMotors();
-                cur_pwm = PWM_CAL_START;
-                pause_ticks++;
-                if (abs(deltaA) < MIN_VALID_DELTA) {
-                    quiet_ticks++;
-                } else {
-                    quiet_ticks = 0;
-                }
-                if ((quiet_ticks >= SETTLE_TICKS_REQ) || (pause_ticks >= SETTLE_MAX_TICKS)) {
-                    hit_streak = 0;
-                    quiet_ticks = 0;
-                    pause_ticks = 0;
-                    state = CAL_A_REV_LOW;
-                }
+                Cal_StepPause(&ctx, deltaA, CAL_A_REV_LOW);
                 break;
 
-            /* --- Motor A Reverse Low --- */
             case CAL_A_REV_LOW:
-                Cal_SetMotorA_Dir(cur_pwm, true);
-
-                if ((cur_pwm > 0) && (abs(deltaA) >= MIN_VALID_DELTA)) {
-                    hit_streak++;
-                    if (hit_streak >= CONFIRM_STEPS) {
-                        int16_t start_pwm = cur_pwm - (int16_t)((CONFIRM_STEPS - 1) * PWM_STEP_LOW);
-                        if (start_pwm < 1) start_pwm = 1;
-
-                        g_wheelA_cal.rev_min = start_pwm;
-                        peak_tps = tpsA;
-                        prev_tps = tpsA;
-                        hit_streak = 0;
-                        cur_pwm = start_pwm + PWM_STEP_HIGH;
-                        if (cur_pwm > PWM_CAL_MAX) cur_pwm = PWM_CAL_MAX;
-                        state = CAL_A_REV_HIGH;
-                        break;
-                    }
-                } else {
-                    hit_streak = 0;
-                }
-
-                if (cur_pwm >= PWM_CAL_MAX) {
-                    g_wheelA_cal.rev_min = PWM_CAL_MAX;
-                    g_wheelA_cal.rev_max = PWM_CAL_MAX;
-                    Cal_StopAllMotors();
-                    cur_pwm = PWM_CAL_START;
-                    hit_streak = 0;
-                    quiet_ticks = 0;
-                    pause_ticks = 0;
-                    state = CAL_A_TO_B_PAUSE;
-                } else {
-                    cur_pwm += PWM_STEP_LOW;
-                    if (cur_pwm > PWM_CAL_MAX) cur_pwm = PWM_CAL_MAX;
-                }
+                Cal_StepLow(&ctx, false, true, deltaA, tpsA,
+                            &g_wheelA_cal.rev_min, &g_wheelA_cal.rev_max,
+                            CAL_A_REV_HIGH, CAL_A_TO_B_PAUSE);
                 break;
 
-            /* --- Motor A Reverse High --- */
             case CAL_A_REV_HIGH:
-                Cal_SetMotorA_Dir(cur_pwm, true);
-
-                if (tpsA > peak_tps) peak_tps = tpsA;
-
-                bool satARev = (cur_pwm > (PWM_CAL_MAX / 2)) &&
-                               (peak_tps > 1.0f) &&
-                               (tpsA <= prev_tps * SPEED_SAT_RATIO) &&
-                               (cur_pwm > g_wheelA_cal.rev_min + PWM_STEP_HIGH);
-
-                if (satARev || cur_pwm >= PWM_CAL_MAX) {
-                    g_wheelA_cal.rev_max = satARev ? (cur_pwm - PWM_STEP_HIGH) : PWM_CAL_MAX;
-                    if (g_wheelA_cal.rev_max < g_wheelA_cal.rev_min) {
-                        g_wheelA_cal.rev_max = g_wheelA_cal.rev_min;
-                    }
-                    g_wheelA_cal.max_rev_ticks_per_sec = peak_tps;
-
-                    Cal_StopAllMotors();
-                    cur_pwm = PWM_CAL_START;
-                    hit_streak = 0;
-                    quiet_ticks = 0;
-                    pause_ticks = 0;
-                    peak_tps = 0.0f;
-                    prev_tps = 0.0f;
-                    state = CAL_A_TO_B_PAUSE;
-                } else {
-                    prev_tps = tpsA;
-                    cur_pwm += PWM_STEP_HIGH;
-                    if (cur_pwm > PWM_CAL_MAX) cur_pwm = PWM_CAL_MAX;
-                }
+                Cal_StepHigh(&ctx, false, true, tpsA,
+                             &g_wheelA_cal.rev_min, &g_wheelA_cal.rev_max,
+                             &g_wheelA_cal.max_rev_ticks_per_sec, CAL_A_TO_B_PAUSE);
                 break;
 
-            /* --- Wait for Motor A to settle before Motor B --- */
             case CAL_A_TO_B_PAUSE:
-                Cal_StopAllMotors();
-                cur_pwm = PWM_CAL_START;
-                pause_ticks++;
-                if (abs(deltaA) < MIN_VALID_DELTA) {
-                    quiet_ticks++;
-                } else {
-                    quiet_ticks = 0;
-                }
-                if ((quiet_ticks >= SETTLE_TICKS_REQ) || (pause_ticks >= SETTLE_MAX_TICKS)) {
-                    hit_streak = 0;
-                    quiet_ticks = 0;
-                    pause_ticks = 0;
-                    peak_tps = 0.0f;
-                    prev_tps = 0.0f;
-                    state = CAL_B_FWD_LOW;
-                }
+                Cal_StepPause(&ctx, deltaA, CAL_B_FWD_LOW);
                 break;
 
-            /* --- Motor B Forward Low --- */
             case CAL_B_FWD_LOW:
-                Cal_SetMotorB_Dir(cur_pwm, false);
-
-                if ((cur_pwm > 0) && (abs(deltaB) >= MIN_VALID_DELTA)) {
-                    hit_streak++;
-                    if (hit_streak >= CONFIRM_STEPS) {
-                        int16_t start_pwm = cur_pwm - (int16_t)((CONFIRM_STEPS - 1) * PWM_STEP_LOW);
-                        if (start_pwm < 1) start_pwm = 1;
-
-                        g_wheelB_cal.pwm_min = start_pwm;
-                        peak_tps = tpsB;
-                        prev_tps = tpsB;
-                        hit_streak = 0;
-                        cur_pwm = start_pwm + PWM_STEP_HIGH;
-                        if (cur_pwm > PWM_CAL_MAX) cur_pwm = PWM_CAL_MAX;
-                        state = CAL_B_FWD_HIGH;
-                        break;
-                    }
-                } else {
-                    hit_streak = 0;
-                }
-
-                if (cur_pwm >= PWM_CAL_MAX) {
-                    g_wheelB_cal.pwm_min = PWM_CAL_MAX;
-                    g_wheelB_cal.pwm_max = PWM_CAL_MAX;
-                    Cal_StopAllMotors();
-                    cur_pwm = PWM_CAL_START;
-                    hit_streak = 0;
-                    quiet_ticks = 0;
-                    pause_ticks = 0;
-                    state = CAL_B_FWD_TO_REV_PAUSE;
-                } else {
-                    cur_pwm += PWM_STEP_LOW;
-                    if (cur_pwm > PWM_CAL_MAX) cur_pwm = PWM_CAL_MAX;
-                }
+                Cal_StepLow(&ctx, true, false, deltaB, tpsB,
+                            &g_wheelB_cal.pwm_min, &g_wheelB_cal.pwm_max,
+                            CAL_B_FWD_HIGH, CAL_B_FWD_TO_REV_PAUSE);
                 break;
 
-            /* --- Motor B Forward High --- */
             case CAL_B_FWD_HIGH:
-                Cal_SetMotorB_Dir(cur_pwm, false);
-
-                if (tpsB > peak_tps) peak_tps = tpsB;
-
-                bool satBFwd = (cur_pwm > (PWM_CAL_MAX / 2)) &&
-                               (peak_tps > 1.0f) &&
-                               (tpsB <= prev_tps * SPEED_SAT_RATIO) &&
-                               (cur_pwm > g_wheelB_cal.pwm_min + PWM_STEP_HIGH);
-
-                if (satBFwd || cur_pwm >= PWM_CAL_MAX) {
-                    g_wheelB_cal.pwm_max = satBFwd ? (cur_pwm - PWM_STEP_HIGH) : PWM_CAL_MAX;
-                    if (g_wheelB_cal.pwm_max < g_wheelB_cal.pwm_min) {
-                        g_wheelB_cal.pwm_max = g_wheelB_cal.pwm_min;
-                    }
-                    g_wheelB_cal.max_ticks_per_sec = peak_tps;
-
-                    Cal_StopAllMotors();
-                    cur_pwm = PWM_CAL_START;
-                    hit_streak = 0;
-                    quiet_ticks = 0;
-                    pause_ticks = 0;
-                    peak_tps = 0.0f;
-                    prev_tps = 0.0f;
-                    state = CAL_B_FWD_TO_REV_PAUSE;
-                } else {
-                    prev_tps = tpsB;
-                    cur_pwm += PWM_STEP_HIGH;
-                    if (cur_pwm > PWM_CAL_MAX) cur_pwm = PWM_CAL_MAX;
-                }
+                Cal_StepHigh(&ctx, true, false, tpsB,
+                             &g_wheelB_cal.pwm_min, &g_wheelB_cal.pwm_max,
+                             &g_wheelB_cal.max_ticks_per_sec, CAL_B_FWD_TO_REV_PAUSE);
                 break;
 
-            /* --- Wait for Motor B to come to a stop before Reverse --- */
             case CAL_B_FWD_TO_REV_PAUSE:
-                Cal_StopAllMotors();
-                cur_pwm = PWM_CAL_START;
-                pause_ticks++;
-                if (abs(deltaB) < MIN_VALID_DELTA) {
-                    quiet_ticks++;
-                } else {
-                    quiet_ticks = 0;
-                }
-                if ((quiet_ticks >= SETTLE_TICKS_REQ) || (pause_ticks >= SETTLE_MAX_TICKS)) {
-                    hit_streak = 0;
-                    quiet_ticks = 0;
-                    pause_ticks = 0;
-                    state = CAL_B_REV_LOW;
-                }
+                Cal_StepPause(&ctx, deltaB, CAL_B_REV_LOW);
                 break;
 
-            /* --- Motor B Reverse Low --- */
             case CAL_B_REV_LOW:
-                Cal_SetMotorB_Dir(cur_pwm, true);
-
-                if ((cur_pwm > 0) && (abs(deltaB) >= MIN_VALID_DELTA)) {
-                    hit_streak++;
-                    if (hit_streak >= CONFIRM_STEPS) {
-                        int16_t start_pwm = cur_pwm - (int16_t)((CONFIRM_STEPS - 1) * PWM_STEP_LOW);
-                        if (start_pwm < 1) start_pwm = 1;
-
-                        g_wheelB_cal.rev_min = start_pwm;
-                        peak_tps = tpsB;
-                        prev_tps = tpsB;
-                        hit_streak = 0;
-                        cur_pwm = start_pwm + PWM_STEP_HIGH;
-                        if (cur_pwm > PWM_CAL_MAX) cur_pwm = PWM_CAL_MAX;
-                        state = CAL_B_REV_HIGH;
-                        break;
-                    }
-                } else {
-                    hit_streak = 0;
-                }
-
-                if (cur_pwm >= PWM_CAL_MAX) {
-                    g_wheelB_cal.rev_min = PWM_CAL_MAX;
-                    g_wheelB_cal.rev_max = PWM_CAL_MAX;
-                    Cal_StopAllMotors();
-                    state = CAL_FINISHED;
-                } else {
-                    cur_pwm += PWM_STEP_LOW;
-                    if (cur_pwm > PWM_CAL_MAX) cur_pwm = PWM_CAL_MAX;
-                }
+                Cal_StepLow(&ctx, true, true, deltaB, tpsB,
+                            &g_wheelB_cal.rev_min, &g_wheelB_cal.rev_max,
+                            CAL_B_REV_HIGH, CAL_FINISHED);
                 break;
 
-            /* --- Motor B Reverse High --- */
             case CAL_B_REV_HIGH:
-                Cal_SetMotorB_Dir(cur_pwm, true);
-
-                if (tpsB > peak_tps) peak_tps = tpsB;
-
-                bool satBRev = (cur_pwm > (PWM_CAL_MAX / 2)) &&
-                               (peak_tps > 1.0f) &&
-                               (tpsB <= prev_tps * SPEED_SAT_RATIO) &&
-                               (cur_pwm > g_wheelB_cal.rev_min + PWM_STEP_HIGH);
-
-                if (satBRev || cur_pwm >= PWM_CAL_MAX) {
-                    g_wheelB_cal.rev_max = satBRev ? (cur_pwm - PWM_STEP_HIGH) : PWM_CAL_MAX;
-                    if (g_wheelB_cal.rev_max < g_wheelB_cal.rev_min) {
-                        g_wheelB_cal.rev_max = g_wheelB_cal.rev_min;
-                    }
-                    g_wheelB_cal.max_rev_ticks_per_sec = peak_tps;
-
-                    Cal_StopAllMotors();
-                    state = CAL_FINISHED;
-                } else {
-                    prev_tps = tpsB;
-                    cur_pwm += PWM_STEP_HIGH;
-                    if (cur_pwm > PWM_CAL_MAX) cur_pwm = PWM_CAL_MAX;
-                }
+                Cal_StepHigh(&ctx, true, true, tpsB,
+                             &g_wheelB_cal.rev_min, &g_wheelB_cal.rev_max,
+                             &g_wheelB_cal.max_rev_ticks_per_sec, CAL_FINISHED);
                 break;
 
             case CAL_FINISHED:
@@ -504,7 +307,7 @@ void vMotorPwmCalibrateTask(void *parameters)
                 if (!g_cal_done) {
                     g_cal_done = true;
                     printf(">calState:%d>minA:%d>maxA:%d>revMinA:%d>revMaxA:%d>minB:%d>maxB:%d>revMinB:%d>revMaxB:%d\r\n",
-                           (int)state,
+                           (int)ctx.state,
                            (int)g_wheelA_cal.pwm_min,
                            (int)g_wheelA_cal.pwm_max,
                            (int)g_wheelA_cal.rev_min,
@@ -519,8 +322,8 @@ void vMotorPwmCalibrateTask(void *parameters)
         }
 
         printf(">calState:%d>pwm:%d>tpsA:%.1f>tpsB:%.1f>cntA:%ld>cntB:%ld\r\n",
-               (int)state,
-               (int)cur_pwm,
+               (int)ctx.state,
+               (int)ctx.cur_pwm,
                tpsA,
                tpsB,
                (long)cntA,
