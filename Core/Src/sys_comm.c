@@ -12,6 +12,7 @@
 
 /* Variables -----------------------------------------------------------------*/
 volatile bool use_usb_logging = false;
+static SemaphoreHandle_t xUartTxMutex = NULL;
 // UART RX Variables
 uint8_t rx_data;
 char rx_buffer[32];
@@ -19,11 +20,12 @@ uint8_t rx_index = 0;
 
 /* Functions -----------------------------------------------------------------*/
 
-//int _write(int file, char *ptr, int len) {
-//    // Use blocking UART transmission with a timeout (e.g., 10ms or HAL_MAX_DELAY)
-//    HAL_UART_Transmit(&huart1, (uint8_t *)ptr, (uint16_t)len, 10);
-//    return len;
-//}
+void SysComm_Init(void) {
+    if (xUartTxMutex == NULL) {
+        xUartTxMutex = xSemaphoreCreateMutex();
+    }
+}
+
 int _write(int file, char *ptr, int len) {
     // 1. Generate the timestamp header string
     char header[32];
@@ -54,14 +56,21 @@ int _write(int file, char *ptr, int len) {
         } while (status == USBD_BUSY && retries < 10); // 10ms timeout
 
     } else {
-        // --- UART DMA Logging Fix ---
-        // Forcefully clear a stuck busy state caused by an electrical glitch/timeout
-        if (huart1.gState == HAL_UART_STATE_BUSY_TX) {
-            huart1.gState = HAL_UART_STATE_READY;
-            __HAL_UNLOCK(&huart1);
+        // --- Thread-safe UART TX (prevents TxXferCount underflow / stack dump on concurrent printf) ---
+        bool use_mutex = (xUartTxMutex != NULL) &&
+                         (xTaskGetSchedulerState() == taskSCHEDULER_RUNNING) &&
+                         (__get_IPSR() == 0U);
+        if (use_mutex) {
+            if (xSemaphoreTake(xUartTxMutex, pdMS_TO_TICKS(25)) != pdTRUE) {
+                return len; /* Drop cleanly on contention instead of clobbering huart1 */
+            }
         }
 
-        HAL_UART_Transmit(&huart1, (uint8_t *)combined, (uint16_t)total_len, 10);
+        HAL_UART_Transmit(&huart1, (uint8_t *)combined, (uint16_t)total_len, 20);
+
+        if (use_mutex) {
+            xSemaphoreGive(xUartTxMutex);
+        }
     }
     return len; // Return original length so standard library tracking stays accurate
 }
@@ -79,6 +88,25 @@ void DWT_Init(void) {
 
 uint32_t get_us(void) {
     return (uint32_t)(DWT_CYCCNT / (SystemCoreClock / 1000000));
+}
+
+uint32_t Elapsed_us(uint32_t *last_us) {
+    const uint32_t us_wrap_period = (uint32_t)(0xFFFFFFFFUL / (SystemCoreClock / 1000000UL)) + 1UL;
+    uint32_t now_us = get_us();
+    uint32_t dt_us = (now_us >= *last_us) ? (now_us - *last_us) : ((us_wrap_period - *last_us) + now_us);
+    *last_us = now_us;
+    return dt_us;
+}
+
+float Elapsed_dt_s(uint32_t *last_us, float default_dt, float min_dt, float max_dt) {
+    uint32_t dt_us = Elapsed_us(last_us);
+    if (dt_us == 0U) {
+        return default_dt;
+    }
+    float dt = (float)dt_us * 1e-6f;
+    if (dt < min_dt) return min_dt;
+    if (dt > max_dt) return max_dt;
+    return dt;
 }
 
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {

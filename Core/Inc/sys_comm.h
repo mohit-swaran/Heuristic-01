@@ -24,9 +24,12 @@ extern char          rx_buffer[32];
 extern uint8_t       rx_index;
 
 /* Exported Function Prototypes ----------------------------------------------*/
+void SysComm_Init(void);
 int _write(int file, char *ptr, int len);
 void DWT_Init(void);
 uint32_t get_us(void);
+uint32_t Elapsed_us(uint32_t *last_us);
+float Elapsed_dt_s(uint32_t *last_us, float default_dt, float min_dt, float max_dt);
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart);
 
 #ifdef __cplusplus
