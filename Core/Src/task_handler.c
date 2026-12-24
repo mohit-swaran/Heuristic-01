@@ -853,17 +853,23 @@ void vMotorController(void *parameters)
         float ticks_per_meter_A = base_ticks_per_meter / wheel_scale_A;
         float ticks_per_meter_B = base_ticks_per_meter / wheel_scale_B;
 
-        /* 1. Sample hardware encoder deltas once per 10 ms tick and update odometry */
+        /* 1. Sample hardware encoder deltas once per 10 ms tick and update IMU-fused odometry */
         EncoderDeltas_t deltas = Read_Encoder_Deltas();
+        bool use_imu = imu_heading_ready;
+        float imu_rad = get_current_heading_rad();
         taskENTER_CRITICAL();
-        UpdateOdometry(deltas.deltaA, deltas.deltaB, dt);
+        UpdateOdometry(deltas.deltaA, deltas.deltaB, dt,
+                       wheel_scale_A, wheel_scale_B,
+                       use_imu, imu_rad);
         g_last_enc_a = deltas.deltaA;
         g_last_enc_b = deltas.deltaB;
-        taskEXIT_CRITICAL();
-
         if (reset_odom_flag == 1) {
             Reset_Odometry();
+            if (use_imu) {
+                robot_pose.theta = normalize_angle(imu_rad);
+            }
         }
+        taskEXIT_CRITICAL();
 
         latest_cntA = deltas.current_cntA;
         latest_cntB = deltas.current_cntB;

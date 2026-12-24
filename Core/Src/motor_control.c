@@ -143,28 +143,39 @@ float normalize_angle(float angle) {
     return angle;
 }
 
-void UpdateOdometry(int16_t ticksA, int16_t ticksB, float dt) {
+void UpdateOdometry(int16_t ticksA, int16_t ticksB, float dt,
+                    float scaleA, float scaleB,
+                    bool use_imu_heading, float imu_heading_rad) {
     if (dt <= 0.0f) return;
 
-    // Convert wheel tick deltas into linear distance traveled (meters)
-    float ds_R = ((float)ticksA / ENCODER_TICKS_PER_REV) * (M_PI * WHEEL_DIAMETER_M);
-    float ds_L = ((float)ticksB / ENCODER_TICKS_PER_REV) * (M_PI * WHEEL_DIAMETER_M);
+    // Convert wheel tick deltas into linear distance traveled (meters) using per-wheel scale
+    float ds_A = ((float)ticksA / ENCODER_TICKS_PER_REV) * ((float)M_PI * WHEEL_DIAMETER_M) * scaleA;
+    float ds_B = ((float)ticksB / ENCODER_TICKS_PER_REV) * ((float)M_PI * WHEEL_DIAMETER_M) * scaleB;
 
-    // Linear translation (ds) and angular rotation (dtheta) deltas
-    float ds = (ds_R + ds_L) / 2.0f;
-    float dtheta = (ds_R - ds_L) / CHASSIS_LENGTH; // Fixed parenthesis grouping
+    // Linear translation (ds) and pure wheel-encoder angular delta
+    float ds = 0.5f * (ds_A + ds_B);
+    float wheel_dtheta = (ds_A - ds_B) / CHASSIS_LENGTH;
 
-    // Mid-step orientation for arc-integration
-    float mid_theta = robot_pose.theta + (dtheta / 2.0f);
+    if (use_imu_heading) {
+        float new_theta = normalize_angle(imu_heading_rad);
+        float dtheta_imu = normalize_angle(new_theta - robot_pose.theta);
+        /* Guard discontinuous resets (e.g. hr,1 or initial IMU lock) against midpoint wrap-around */
+        float mid_theta = (fabsf(dtheta_imu) > 0.5f)
+                          ? new_theta
+                          : normalize_angle(robot_pose.theta + 0.5f * dtheta_imu);
+        robot_pose.x += ds * cosf(mid_theta);
+        robot_pose.y += ds * sinf(mid_theta);
+        robot_pose.theta = new_theta;
+    } else {
+        float mid_theta = robot_pose.theta + 0.5f * wheel_dtheta;
+        robot_pose.x += ds * cosf(mid_theta);
+        robot_pose.y += ds * sinf(mid_theta);
+        robot_pose.theta = normalize_angle(robot_pose.theta + wheel_dtheta);
+    }
 
-    // Integrate position across global frame
-    robot_pose.x += ds * cosf(mid_theta); // Fixed: accumulate with +=
-    robot_pose.y += ds * sinf(mid_theta); // Fixed: accumulate with +=
-    robot_pose.theta = normalize_angle(robot_pose.theta + dtheta);
-
-    // Instantaneous body velocities
+    /* Keep v and omega strictly wheel-encoder-based so ZUPT's wheels_stopped check stays gyro-independent */
     robot_pose.v = ds / dt;
-    robot_pose.omega = dtheta / dt;
+    robot_pose.omega = wheel_dtheta / dt;
 }
 
 void compute_wall_pid_velocity(float y_err, float dt, float *v_cmd, float *ang_cmd) {

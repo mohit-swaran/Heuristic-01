@@ -62,7 +62,9 @@ EncoderDeltas_t Read_Encoder_Deltas(void);
 void Reset_PID(PID_Controller_t *pid);
 float Compute_PID(PID_Controller_t *pid, float error, float dt, const float *measured_rate);
 float normalize_angle(float angle);
-void UpdateOdometry(int16_t ticksA, int16_t ticksB, float dt);
+void UpdateOdometry(int16_t ticksA, int16_t ticksB, float dt,
+                    float scaleA, float scaleB,
+                    bool use_imu_heading, float imu_heading_rad);
 void compute_wall_pid_velocity(float y_err, float dt, float *v_cmd, float *ang_cmd);
 void Reset_Odometry(void);
 void CalcIK(float v, float ang_v, float *ang_R, float *ang_L);
