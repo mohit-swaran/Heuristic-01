@@ -26,6 +26,7 @@ extern uint8_t       rx_index;
 /* Exported Function Prototypes ----------------------------------------------*/
 void SysComm_Init(void);
 int _write(int file, char *ptr, int len);
+HAL_StatusTypeDef SysComm_SendRaw(const uint8_t *data, uint16_t len);
 void DWT_Init(void);
 uint32_t get_us(void);
 uint32_t Elapsed_us(uint32_t *last_us);

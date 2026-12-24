@@ -75,6 +75,42 @@ int _write(int file, char *ptr, int len) {
     return len; // Return original length so standard library tracking stays accurate
 }
 
+HAL_StatusTypeDef SysComm_SendRaw(const uint8_t *data, uint16_t len) {
+    if ((data == NULL) || (len == 0U)) {
+        return HAL_ERROR;
+    }
+
+    if (use_usb_logging) {
+        for (uint8_t retries = 0U; retries < 5U; retries++) {
+            uint8_t status = CDC_Transmit_FS((uint8_t *)data, len);
+            if (status == USBD_OK) {
+                return HAL_OK;
+            }
+            if (status != USBD_BUSY) {
+                return HAL_ERROR;
+            }
+            vTaskDelay(pdMS_TO_TICKS(1));
+        }
+        return HAL_BUSY;
+    }
+
+    bool use_mutex = (xUartTxMutex != NULL) &&
+                     (xTaskGetSchedulerState() == taskSCHEDULER_RUNNING) &&
+                     (__get_IPSR() == 0U);
+    if (use_mutex) {
+        if (xSemaphoreTake(xUartTxMutex, pdMS_TO_TICKS(5)) != pdTRUE) {
+            return HAL_BUSY; /* Drop cleanly instead of blocking or buffering */
+        }
+    }
+
+    HAL_StatusTypeDef st = HAL_UART_Transmit(&huart1, (uint8_t *)data, len, 10);
+
+    if (use_mutex) {
+        xSemaphoreGive(xUartTxMutex);
+    }
+    return st;
+}
+
 void DWT_Init(void) {
     // 1. Enable TRCENA (Trace Enable) in CoreDebug DEMCR register
     CoreDebug_DEMCR |= (1 << 24);

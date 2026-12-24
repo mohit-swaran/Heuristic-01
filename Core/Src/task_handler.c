@@ -55,6 +55,11 @@ volatile float heading_test_base_speed_mps = 0.200f;
 volatile float heading_test_trim_sign = -1.0f;
 volatile bool heading_test_reset_filt = false;
 volatile bool motioncal_stream_enabled = false;
+volatile bool telemetry_enabled = false;
+static volatile int16_t g_last_enc_a = 0;
+static volatile int16_t g_last_enc_b = 0;
+static tof_pack_t g_latest_tof = {0, 0, 0};
+static volatile bool g_tof_valid = false;
 
 
 /* ==========================================================================
@@ -240,6 +245,11 @@ void tof_task(void *parameters) {
                    filt_right, (unsigned)raw_s1, (unsigned)rstat_s1, (unsigned)sig_s1);
         }
 #endif
+
+        taskENTER_CRITICAL();
+        g_latest_tof = tof_processed;
+        g_tof_valid = true;
+        taskEXIT_CRITICAL();
 
         xQueueOverwrite(xTofQueue, &tof_processed);
         vTaskDelay(pdMS_TO_TICKS(15));
@@ -845,7 +855,11 @@ void vMotorController(void *parameters)
 
         /* 1. Sample hardware encoder deltas once per 10 ms tick and update odometry */
         EncoderDeltas_t deltas = Read_Encoder_Deltas();
+        taskENTER_CRITICAL();
         UpdateOdometry(deltas.deltaA, deltas.deltaB, dt);
+        g_last_enc_a = deltas.deltaA;
+        g_last_enc_b = deltas.deltaB;
+        taskEXIT_CRITICAL();
 
         if (reset_odom_flag == 1) {
             Reset_Odometry();
@@ -1291,6 +1305,20 @@ void main_task(void *parameters)
                 }
             }
 
+            /* --- BINARY CRC-16 TELEMETRY TOGGLE: "TEL,1" (ON) or "TEL,0" (OFF) --- */
+            else if (sscanf(local_rx_buffer, "TEL,%d", &toggle_val) == 1) {
+                if (toggle_val == 1) {
+                    if (Start_DynamicTask(&telemetry_enabled, &telemetry_task_handler,
+                                          vTelemetryTask, "Telemetry", 512, 1)) {
+                        printf(">>> Binary Telemetry ENABLED (50 Hz | Free heap: %u B) <<<\r\n",
+                               (unsigned)xPortGetFreeHeapSize());
+                    }
+                } else {
+                    telemetry_enabled = false;
+                    printf(">>> Binary Telemetry DISABLED <<<\r\n");
+                }
+            }
+
             /* --- MOTOR STATE & SPEED --- */
             else if (sscanf(local_rx_buffer, "M,%d", &toggle_val) == 1) {
                 if (toggle_val == 1) {
@@ -1335,7 +1363,7 @@ void main_task(void *parameters)
 
             /* --- FALLBACK --- */
             else {
-                printf("Invalid format. Use: T,0/1 | J,0/1 | HT,0/1 | HD,0/1 | h/hd/hs/ha/gs | gc | dg | sr,0/1 | hp/hi/hkd | pA/iA/dA | pB/iB/dB | wp/wi/wd | ws,A,B | M | s/v | odr | usb | hr \r\n");
+                printf("Invalid format. Use: T,0/1 | J,0/1 | HT,0/1 | HD,0/1 | TEL,0/1 | MC,0/1 | h/hd/hs/ha/gs | gc | dg | sr,0/1 | hp/hi/hkd | pA/iA/dA | pB/iB/dB | wp/wi/wd | ws,A,B | M | s/v | odr | usb | hr \r\n");
             }
         }
     }
@@ -1343,27 +1371,84 @@ void main_task(void *parameters)
 
 void vTelemetryTask(void *parameters)
 {
-    telemetry_pack_t tel;
+    (void)parameters;
+
+    TickType_t xLastWakeTime = xTaskGetTickCount();
+    const TickType_t xFrequency = pdMS_TO_TICKS(20); /* 50 Hz binary stream */
+    uint16_t seq = 0U;
 
     while (1)
     {
-        // Block until the navigation task sends new data (runs at ~50Hz)
-        if (xQueueReceive(xTelemetryQueue, &tel, portMAX_DELAY) == pdPASS)
-        {
-            printf("%d,%d,%d,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%d,%d\r\n",
-                   tel.tof.y_left,
-                   tel.tof.x_front,
-                   tel.tof.y_right,
-                   tel.pose.x,
-                   tel.pose.y,
-                   tel.pose.theta,
-                   tel.y_err,
-                   tel.theta_err,
-                   tel.v_cmd,
-                   tel.omega_cmd,
-                   (int)tel.encA,
-                   (int)tel.encB);
+        vTaskDelayUntil(&xLastWakeTime, xFrequency);
+
+        if (!telemetry_enabled) {
+            SelfDelete_IfDisabled(&telemetry_enabled, &telemetry_task_handler,
+                                  ">>> Telemetry task exited <<<");
+            continue;
         }
+
+        tof_pack_t tof_snap = {0, 0, 0};
+        bool tof_valid = (xTofQueue != NULL) && (xQueuePeek(xTofQueue, &tof_snap, 0) == pdPASS);
+        if (!tof_valid) {
+            taskENTER_CRITICAL();
+            if (g_tof_valid) {
+                tof_snap = g_latest_tof;
+                tof_valid = true;
+            }
+            taskEXIT_CRITICAL();
+        }
+
+        telemetry_pack_t nav_snap;
+        bool nav_valid = (xTelemetryQueue != NULL) && (xQueuePeek(xTelemetryQueue, &nav_snap, 0) == pdPASS);
+
+        robot_pose_t pose_snap;
+        int16_t enc_a_snap;
+        int16_t enc_b_snap;
+        taskENTER_CRITICAL();
+        pose_snap = robot_pose;
+        enc_a_snap = g_last_enc_a;
+        enc_b_snap = g_last_enc_b;
+        taskEXIT_CRITICAL();
+
+        uint8_t flags = 0U;
+        if (motors_armed)         flags |= TELEM_FLAG_MOTORS_ARMED;
+        if (is_robot_flipped)     flags |= TELEM_FLAG_ROBOT_FLIPPED;
+        if (imu_heading_ready)    flags |= TELEM_FLAG_IMU_READY;
+        if (heading_test_enabled) flags |= TELEM_FLAG_HEADING_TEST;
+        if (joystick_mode)        flags |= TELEM_FLAG_JOYSTICK_MODE;
+        if (testmode)             flags |= TELEM_FLAG_TESTMODE;
+        if (tof_valid)            flags |= TELEM_FLAG_TOF_VALID;
+        if (nav_valid)            flags |= TELEM_FLAG_NAV_VALID;
+
+        /* Static (.bss) so asynchronous USB CDC_Transmit_FS() DMA/FIFO pointer remains valid across loop/exit */
+        static TelemetryFrame_t frame;
+        frame.sync0              = TELEM_SYNC0;
+        frame.sync1              = TELEM_SYNC1;
+        frame.version            = TELEM_PROTO_VERSION;
+        frame.payload_len        = TELEM_PAYLOAD_LEN;
+        frame.seq                = seq++;
+        frame.ts_ms              = HAL_GetTick();
+        frame.tof_l_mm           = (int16_t)tof_snap.y_left;
+        frame.tof_f_mm           = (int16_t)tof_snap.x_front;
+        frame.tof_r_mm           = (int16_t)tof_snap.y_right;
+        frame.pose_x             = pose_snap.x;
+        frame.pose_y             = pose_snap.y;
+        frame.pose_theta         = pose_snap.theta;
+        frame.pose_v             = pose_snap.v;
+        frame.pose_omega         = pose_snap.omega;
+        frame.imu_heading_rad    = get_current_heading_rad();
+        frame.target_heading_rad = get_target_heading_rad();
+        frame.gyro_z_rads        = get_current_gyro_z_rads();
+        frame.y_err              = nav_valid ? nav_snap.y_err     : 0.0f;
+        frame.v_cmd              = nav_valid ? nav_snap.v_cmd     : 0.0f;
+        frame.omega_cmd          = nav_valid ? nav_snap.omega_cmd : 0.0f;
+        frame.enc_a              = enc_a_snap;
+        frame.enc_b              = enc_b_snap;
+        frame.flags              = flags;
+        frame.reserved           = 0U;
+        frame.crc16              = Telemetry_CRC16(((const uint8_t *)&frame) + 2U, sizeof(frame) - 4U);
+
+        (void)SysComm_SendRaw((const uint8_t *)&frame, (uint16_t)sizeof(frame));
     }
 }
 

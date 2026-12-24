@@ -22,6 +22,7 @@ extern "C" {
 #include "sensor_manager.h"
 #include "motor_control.h"
 #include "sys_comm.h"
+#include "telemetry_proto.h"
 
 /* Exported FreeRTOS Queues --------------------------------------------------*/
 extern QueueHandle_t xTofQueue;
