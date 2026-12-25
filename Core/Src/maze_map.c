@@ -102,6 +102,42 @@ static float radToWrappedDeg(float heading_rad) {
     return deg;
 }
 
+static bool applyTofReading(uint8_t r, uint8_t c, uint8_t world_dir, int dist_mm){
+    if(r >= MAZE_CELL_N || c >= MAZE_CELL_N){
+        return false;
+    }
+    if(world_dir == 0 || dist_mm <= 0){
+        return false;
+    }
+    if(dist_mm <= MAZE_WALL_MAX_MM){
+        return mazeSetSide(r, c, world_dir, false);
+    }
+    else if(dist_mm >= MAZE_OPEN_MIN_MM){
+        return mazeSetSide(r,c, world_dir, true);
+    }
+    else{
+        return false;
+    }
+}
+
+static uint8_t dirTurnRight(uint8_t dir){
+    if(dir != DIR_W){
+        return (uint8_t)(dir << 1);
+    }
+    else {
+        return DIR_N;
+    }
+}
+
+static uint8_t dirTurnLeft(uint8_t dir){
+    if(dir != DIR_N){
+        return (uint8_t)(dir >> 1);
+    }
+    else {
+        return DIR_W;
+    }
+}
+
 uint8_t mazeHeadingToDir(float heading_rad){
     float deg = radToWrappedDeg(heading_rad);
     uint8_t direction;
@@ -145,4 +181,18 @@ bool mazeCheckCenter(float pose_x, float pose_y, float heading_rad,
     if (out_col != NULL) { *out_col = (uint8_t)c; }
     if (out_dir != NULL) { *out_dir = mazeHeadingToDir(heading_rad); }
     return true;
+}
+
+bool mazeUpdateFromTof(float pose_x, float pose_y, float heading_rad,
+                       int tof_front_mm, int tof_left_mm, int tof_right_mm) {
+    uint8_t r = 0u, c = 0u, heading_dir = 0u;
+    if (!mazeCheckCenter(pose_x, pose_y, heading_rad, &r, &c, &heading_dir)) {
+        return false;
+    }
+
+    bool changed = false;
+    changed |= applyTofReading(r, c, heading_dir,               tof_front_mm);
+    changed |= applyTofReading(r, c, dirTurnLeft(heading_dir),  tof_left_mm);
+    changed |= applyTofReading(r, c, dirTurnRight(heading_dir), tof_right_mm);
+    return changed;
 }
