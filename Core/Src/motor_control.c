@@ -9,7 +9,8 @@
 /* Includes ------------------------------------------------------------------*/
 #include "motor_control.h"
 
-/* PID Controllers & Robot Pose ----------------------------------------------*/
+/* --- PID Controllers --- */
+/* Right wheel velocity PID [PWM] | W: main_task (pA/iA/dA/P), vMotorController | R: vMotorController */
 PID_Controller_t speed_pid_A = {
     .Kp = 3.0f,
     .Ki = 3.0f,
@@ -22,6 +23,7 @@ PID_Controller_t speed_pid_A = {
     .i_zone = 0.0f
 };
 
+/* Left wheel velocity PID [PWM] | W: main_task (pB/iB/dB/P), vMotorController | R: vMotorController */
 PID_Controller_t speed_pid_B = {
     .Kp = 3.0f,
     .Ki = 3.0f,
@@ -34,7 +36,7 @@ PID_Controller_t speed_pid_B = {
     .i_zone = 0.0f
 };
 
-// WALL FOLLOWING PID CONTROLLER
+/* Lateral wall-centering PID [rad/s] | W: main_task (wp/wi/wd), compute_wall_pid_velocity | R: compute_wall_pid_velocity */
 PID_Controller_t wall_pid = {
     .Kp = 0.05f,    // Proportional: How aggressively to turn towards the center
     .Ki = 0.0001f,  // Integral: Closes steady-state gaps
@@ -47,6 +49,7 @@ PID_Controller_t wall_pid = {
     .i_zone = 0.0f
 };
 
+/* Outer IMU heading PID [m/s trim] | W: main_task (hp/hi/hkd), vHeadingTestTask | R: vHeadingTestTask */
 PID_Controller_t heading_pid = {
     .Kp = 0.20f,          /* Proportional gain (m/s per rad) */
     .Ki = 0.12f,          /* Integral gain (m/s per rad*s) */
@@ -58,25 +61,17 @@ PID_Controller_t heading_pid = {
     .i_zone = 0.1745f     /* Freeze integral outside +-10 deg (preserves learned bias across turns) */
 };
 
-robot_pose_t robot_pose = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+/* --- Odometry, Safety & Mode Flags --- */
+robot_pose_t robot_pose = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f}; /* Fused pose (x,y [m], theta [rad], wheel v [m/s], omega [rad/s]) | W: UpdateOdometry, Reset_Odometry | R: imu_task, vTelemetryTask */
+volatile bool motors_armed = false;                       /* Master motor arm gate | W: main_task, xOrientationCheckTask, ota_receiver.c | R: vMotorController, vHeadingTestTask, vTelemetryTask, main_task */
+volatile bool joystick_mode = false;                      /* Manual joystick override active | W: main_task, ota_receiver.c | R: vJoystickTask, vLocalNavigationTask, vHeadingTestTask, vTelemetryTask, main_task */
+volatile uint8_t reset_odom_flag = 0;                     /* Pending odometry zero request | W: main_task (odr,1), Reset_Odometry | R: vMotorController */
 
-volatile bool motors_armed = false;
-
-volatile int16_t latest_cntA = 0;
-volatile int16_t latest_cntB = 0;
-
-volatile bool joystick_mode = false;
-volatile bool testmode = false;
-volatile uint8_t reset_odom_flag = 0;
-volatile bool reset_heading_flag = false;
-volatile float requested_heading_deg = 0.0f;
-volatile bool is_robot_flipped = false;
-volatile float user_target_speed_ms = 0.0f;
 /* Functions -----------------------------------------------------------------*/
 
 EncoderDeltas_t Read_Encoder_Deltas(void) {
-    static uint16_t prev_cntA = 0;
-    static uint16_t prev_cntB = 0;
+    static uint16_t prev_cntA = 0; /* Last TIM5 count for delta wrap [ticks] | W: Read_Encoder_Deltas | R: Read_Encoder_Deltas */
+    static uint16_t prev_cntB = 0; /* Last TIM2 count for delta wrap [ticks] | W: Read_Encoder_Deltas | R: Read_Encoder_Deltas */
 
     // Read counter as uint16_t matching timer register
     uint16_t current_cntA = (uint16_t)__HAL_TIM_GET_COUNTER(&htim5);
@@ -86,8 +81,6 @@ EncoderDeltas_t Read_Encoder_Deltas(void) {
     // Unsigned subtraction correctly handles overflow across 0/65535 bounds
     deltas.deltaA = (int16_t)(prev_cntA - current_cntA);
     deltas.deltaB = (int16_t)(prev_cntB - current_cntB);
-    deltas.current_cntA = current_cntA;
-    deltas.current_cntB = current_cntB;
 
     prev_cntA = current_cntA;
     prev_cntB = current_cntB;

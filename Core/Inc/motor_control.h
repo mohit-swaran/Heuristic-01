@@ -33,23 +33,17 @@ extern "C" {
 #define STOP_SPEED_THRESH   0.03f   /* Speed threshold (m/s) to lock zero PWM when target is 0 */
 
 /* Exported PID & Robot State Variables --------------------------------------*/
-extern PID_Controller_t speed_pid_A;
-extern PID_Controller_t speed_pid_B;
-extern PID_Controller_t wall_pid;
-extern PID_Controller_t heading_pid;
-extern robot_pose_t     robot_pose;
+/* --- PID Controllers --- */
+extern PID_Controller_t speed_pid_A; /* Right wheel velocity PID [PWM] | W: main_task, vMotorController | R: vMotorController */
+extern PID_Controller_t speed_pid_B; /* Left wheel velocity PID [PWM] | W: main_task, vMotorController | R: vMotorController */
+extern PID_Controller_t wall_pid;    /* Lateral wall-centering PID [rad/s] | W: main_task, compute_wall_pid_velocity | R: compute_wall_pid_velocity */
+extern PID_Controller_t heading_pid; /* Outer IMU heading PID [m/s trim] | W: main_task, vHeadingTestTask | R: vHeadingTestTask */
 
-extern volatile bool    motors_armed;
-extern volatile int16_t latest_cntA;
-extern volatile int16_t latest_cntB;
-extern volatile bool    joystick_mode;
-extern volatile bool 	testmode;
-
-extern volatile uint8_t reset_odom_flag;
-extern volatile bool    is_robot_flipped;
-extern volatile float   user_target_speed_ms;
-extern volatile bool reset_heading_flag;
-extern volatile float requested_heading_deg;
+/* --- Odometry, Safety & Mode Flags --- */
+extern robot_pose_t     robot_pose;      /* Fused pose (x,y [m], theta [rad], wheel v [m/s], omega [rad/s]) | W: UpdateOdometry, Reset_Odometry | R: imu_task, vTelemetryTask */
+extern volatile bool    motors_armed;    /* Master motor arm gate | W: main_task (M), xOrientationCheckTask, ota_receiver.c | R: vMotorController, vHeadingTestTask, vTelemetryTask, main_task */
+extern volatile bool    joystick_mode;   /* Manual joystick override active | W: main_task (J/HT), ota_receiver.c | R: vJoystickTask, vLocalNavigationTask, vHeadingTestTask, vTelemetryTask, main_task */
+extern volatile uint8_t reset_odom_flag; /* Pending odometry zero request | W: main_task (odr,1), Reset_Odometry | R: vMotorController */
 
 typedef struct {
     float vel;

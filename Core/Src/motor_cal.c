@@ -47,7 +47,9 @@ typedef struct {
     float prev_tps;
 } cal_ctx_t;
 
-volatile wheel_pwm_bounds_t g_wheelA_cal = {
+/* --- Calibration Results (.bss for debugger inspection) --- */
+/* Motor A measured PWM bounds [TIM3 counts, ticks/s] | W: vMotorPwmCalibrateTask | R: vMotorPwmCalibrateTask */
+static volatile wheel_pwm_bounds_t g_wheelA_cal = {
     .pwm_min = 0,
     .pwm_max = PWM_CAL_MAX,
     .max_ticks_per_sec = 0.0f,
@@ -56,7 +58,8 @@ volatile wheel_pwm_bounds_t g_wheelA_cal = {
     .max_rev_ticks_per_sec = 0.0f
 };
 
-volatile wheel_pwm_bounds_t g_wheelB_cal = {
+/* Motor B measured PWM bounds [TIM3 counts, ticks/s] | W: vMotorPwmCalibrateTask | R: vMotorPwmCalibrateTask */
+static volatile wheel_pwm_bounds_t g_wheelB_cal = {
     .pwm_min = 0,
     .pwm_max = PWM_CAL_MAX,
     .max_ticks_per_sec = 0.0f,
@@ -65,7 +68,7 @@ volatile wheel_pwm_bounds_t g_wheelB_cal = {
     .max_rev_ticks_per_sec = 0.0f
 };
 
-volatile bool g_cal_done = false;
+static volatile bool g_cal_done = false; /* Calibration sequence completed flag | W: vMotorPwmCalibrateTask | R: vMotorPwmCalibrateTask */
 
 static void Cal_StopAllMotors(void)
 {

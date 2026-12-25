@@ -28,7 +28,6 @@ typedef struct {
     GPIO_TypeDef* xshut_port;  // GPIO Port for XSHUT pin
     uint16_t xshut_pin;        // GPIO Pin for XSHUT
     uint8_t stop_variable;     // Each sensor stores its own StopVariable
-    uint16_t distance_mm;      // Latest ranging result
 } VL53L0X_Dev_t;
 
 HAL_StatusTypeDef VL53L0X_WrByte(uint16_t DevAddr, uint8_t RegAddr, uint8_t Value);

@@ -18,20 +18,20 @@ extern "C" {
 #include "usbd_cdc_if.h"
 
 /* Exported Variables --------------------------------------------------------*/
-extern volatile bool use_usb_logging;
-extern uint8_t       rx_data;
-extern char          rx_buffer[32];
-extern uint8_t       rx_index;
+extern volatile bool use_usb_logging; /* Route logs/telem to USB CDC vs USART1 | W: main_task (usb) | R: _write, SysComm_SendRaw */
+extern uint8_t       rx_data;         /* 1-byte UART RX IT target | W: HAL_UART_Receive_IT (main/sys_comm/ota_receiver) | R: HAL_UART_RxCpltCallback */
+extern uint8_t       rx_index;        /* Current UART RX line length | W: HAL_UART_RxCpltCallback, ota_receiver.c | R: HAL_UART_RxCpltCallback */
 
 /* Exported Function Prototypes ----------------------------------------------*/
 void SysComm_Init(void);
 int _write(int file, char *ptr, int len);
 HAL_StatusTypeDef SysComm_SendRaw(const uint8_t *data, uint16_t len);
+bool SysComm_AcquireUartExclusive(uint32_t timeout_ms);
+void SysComm_ReleaseUartExclusive(void);
 void DWT_Init(void);
 uint32_t get_us(void);
 uint32_t Elapsed_us(uint32_t *last_us);
 float Elapsed_dt_s(uint32_t *last_us, float default_dt, float min_dt, float max_dt);
-void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart);
 
 #ifdef __cplusplus
 }

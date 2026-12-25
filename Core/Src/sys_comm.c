@@ -10,13 +10,12 @@
 #include "sys_comm.h"
 #include "task_handler.h"
 
-/* Variables -----------------------------------------------------------------*/
-volatile bool use_usb_logging = false;
-static SemaphoreHandle_t xUartTxMutex = NULL;
-// UART RX Variables
-uint8_t rx_data;
-char rx_buffer[32];
-uint8_t rx_index = 0;
+/* --- Transport & UART RX State --- */
+volatile bool use_usb_logging = false;        /* Route logs/telem to USB CDC vs USART1 | W: main_task (usb) | R: _write, SysComm_SendRaw */
+static SemaphoreHandle_t xUartTxMutex = NULL; /* Serializes USART1 TX across tasks & OTA | W: SysComm_Init | R: _write, SysComm_SendRaw, SysComm_Acquire/Release */
+uint8_t rx_data;                              /* 1-byte UART RX IT target | W: HAL_UART_Receive_IT | R: HAL_UART_RxCpltCallback */
+static char rx_buffer[32];                    /* Line accumulator for USART1 RX ISR | W: HAL_UART_RxCpltCallback | R: HAL_UART_RxCpltCallback */
+uint8_t rx_index = 0;                         /* Current UART RX line length | W: HAL_UART_RxCpltCallback, ota_receiver.c | R: HAL_UART_RxCpltCallback */
 
 /* Functions -----------------------------------------------------------------*/
 
@@ -27,9 +26,10 @@ void SysComm_Init(void) {
 }
 
 int _write(int file, char *ptr, int len) {
+    (void)file;
     // 1. Generate the timestamp header string
     char header[32];
-    int h_len = snprintf(header, sizeof(header), "[%lu us] ", get_us());
+    int h_len = snprintf(header, sizeof(header), "[%lu us] ", (unsigned long)get_us());
 
     // 2. Combine header and message into a single buffer to prevent interleaving
     #define MAX_LOG_LEN 256
@@ -109,6 +109,19 @@ HAL_StatusTypeDef SysComm_SendRaw(const uint8_t *data, uint16_t len) {
         xSemaphoreGive(xUartTxMutex);
     }
     return st;
+}
+
+bool SysComm_AcquireUartExclusive(uint32_t timeout_ms) {
+    if (xUartTxMutex == NULL) {
+        return true;
+    }
+    return (xSemaphoreTake(xUartTxMutex, pdMS_TO_TICKS(timeout_ms)) == pdTRUE);
+}
+
+void SysComm_ReleaseUartExclusive(void) {
+    if (xUartTxMutex != NULL) {
+        xSemaphoreGive(xUartTxMutex);
+    }
 }
 
 void DWT_Init(void) {

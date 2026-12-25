@@ -23,25 +23,13 @@ extern "C" {
 #include "motor_control.h"
 #include "sys_comm.h"
 #include "telemetry_proto.h"
+#include "ota_receiver.h"
 
-/* Exported FreeRTOS Queues --------------------------------------------------*/
-extern QueueHandle_t xTofQueue;
-extern QueueHandle_t xUartRxQueue;
-extern QueueHandle_t xImuQueue;
-extern QueueHandle_t xTelemetryQueue;
-extern QueueHandle_t xJoystickQueue;
-
-/* Exported FreeRTOS Task Handles --------------------------------------------*/
-extern TaskHandle_t tof_task_handler;
-extern TaskHandle_t main_task_handler;
-extern TaskHandle_t imu_task_handler;
-extern TaskHandle_t motor_task_handler;
-extern TaskHandle_t local_navigation_task_handler;
-extern TaskHandle_t orientation_task_handler;
-extern TaskHandle_t telemetry_task_handler;
-extern TaskHandle_t joystick_task_handler;
-extern TaskHandle_t heading_task_handler;
-extern TaskHandle_t motioncal_task_handler;
+/* Exported Cross-File RTOS & Mode Globals -----------------------------------*/
+extern QueueHandle_t xUartRxQueue;             /* USART1 RX command queue (5x32 B) | W: HAL_UART_RxCpltCallback (sys_comm.c) | R: main_task */
+extern volatile bool heading_test_enabled;     /* Heading test task active | W: main_task (HT/J/T), ota_receiver.c | R: vHeadingTestTask, vLocalNavigationTask, vTelemetryTask, main_task */
+extern volatile bool motioncal_stream_enabled; /* MotionCal raw stream active | W: main_task (MC), ota_receiver.c | R: vMotionCalTask, imu_task */
+extern volatile bool telemetry_enabled;        /* Binary CRC-16 telemetry active | W: main_task (TEL), ota_receiver.c | R: vTelemetryTask */
 
 /* Exported Function Prototypes ----------------------------------------------*/
 BaseType_t TaskHandler_Init(void);

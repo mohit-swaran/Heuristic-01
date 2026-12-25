@@ -27,10 +27,6 @@ typedef struct {
     float   max_rev_ticks_per_sec;/* Peak reverse speed observed during cal */
 } wheel_pwm_bounds_t;
 
-extern volatile wheel_pwm_bounds_t g_wheelA_cal;
-extern volatile wheel_pwm_bounds_t g_wheelB_cal;
-extern volatile bool g_cal_done;
-
 void vMotorPwmCalibrateTask(void *parameters);
 
 #ifdef __cplusplus

@@ -18,48 +18,51 @@
 #include "task_handler.h"
 
 
-/* FreeRTOS Queues -----------------------------------------------------------*/
-QueueHandle_t xTofQueue;
-QueueHandle_t xUartRxQueue;
-QueueHandle_t xImuQueue;
-QueueHandle_t xTelemetryQueue;
-QueueHandle_t xJoystickQueue;
+/* --- RTOS Queues & Active Task Handles --- */
+QueueHandle_t xUartRxQueue;                     /* USART1 RX command queue (5x32 B) | W: HAL_UART_RxCpltCallback (sys_comm.c) | R: main_task */
+static QueueHandle_t xTofQueue;                 /* Latest ToF range snapshot (1x tof_pack_t) | W: tof_task | R: vLocalNavigationTask, vTelemetryTask */
+static QueueHandle_t xImuQueue;                 /* Latest IMU/Mag snapshot (1x imu_pack_t) | W: imu_task | R: vLocalNavigationTask, xOrientationCheckTask, vMotionCalTask */
+static QueueHandle_t xTelemetryQueue;           /* Latest nav command snapshot (1x telemetry_pack_t) | W: vLocalNavigationTask | R: vTelemetryTask */
+static QueueHandle_t xJoystickQueue;            /* Joystick S:/T: packet queue (5x32 B) | W: main_task | R: vJoystickTask */
 
-/* FreeRTOS Task Handles -----------------------------------------------------*/
-TaskHandle_t tof_task_handler = NULL;
-TaskHandle_t main_task_handler = NULL;
-TaskHandle_t imu_task_handler = NULL;
-TaskHandle_t motor_task_handler = NULL;
-TaskHandle_t local_navigation_task_handler = NULL;
-TaskHandle_t orientation_task_handler = NULL;
-TaskHandle_t telemetry_task_handler = NULL;
-TaskHandle_t joystick_task_handler = NULL;
-TaskHandle_t heading_task_handler = NULL;
-TaskHandle_t motioncal_task_handler = NULL;
+static TaskHandle_t motor_task_handler = NULL;     /* Target for wheel tick notifications | W: TaskHandler_Init | R: Notify_MotorTargets */
+static TaskHandle_t telemetry_task_handler = NULL; /* On-demand vTelemetryTask handle | W: Start_DynamicTask, SelfDelete_IfDisabled | R: main_task (TEL) */
+static TaskHandle_t joystick_task_handler = NULL;  /* On-demand vJoystickTask handle | W: Start_DynamicTask, SelfDelete_IfDisabled | R: main_task (J) */
+static TaskHandle_t heading_task_handler = NULL;   /* On-demand vHeadingTestTask handle | W: Start_DynamicTask, SelfDelete_IfDisabled | R: main_task (HT) */
+static TaskHandle_t motioncal_task_handler = NULL; /* On-demand vMotionCalTask handle | W: Start_DynamicTask, SelfDelete_IfDisabled | R: main_task (MC) */
 
-volatile float g_current_heading_rad = 0.0f;
-volatile float g_target_heading_rad = 0.0f;
-volatile float g_current_gyro_z_rads = 0.0f;
-volatile float gyro_z_scale = 1.011f; /* Empirical gyro Z gain; tune live via gs,<val> */
-volatile float imu_comp_alpha = 1.0f; /* 1.0 = gyro-only (default); tune live via ha,<val> (e.g. 0.995) */
-volatile float g_wheel_scale_A = 1.00f; /* Per-wheel rolling scale A; tune live via ws,<A>,<B> */
-volatile float g_wheel_scale_B = 1.00f; /* Per-wheel rolling scale B; tune live via ws,<A>,<B> */
-volatile bool imu_heading_ready = false;
-volatile bool recal_imu_flag = false;
-volatile bool mag_diff_sr_enabled = false; /* sr,1/0: 50 Hz alternating software SET/RESET vs 100 Hz AUTO_SR (default) */
-volatile bool mag_degauss_flag = false;    /* dg: on-demand back-to-back SET/RESET degauss + bridge offset print */
-volatile bool heading_diag_enabled = false;/* HD,1/0: 25 Hz 6-channel drift diagnostic stream */
-volatile float g_mag_bridge_offset_uT[3] = {0.0f, 0.0f, 0.0f};
-volatile bool heading_test_enabled = false;
-volatile float heading_test_base_speed_mps = 0.200f;
-volatile float heading_test_trim_sign = -1.0f;
-volatile bool heading_test_reset_filt = false;
-volatile bool motioncal_stream_enabled = false;
-volatile bool telemetry_enabled = false;
-static volatile int16_t g_last_enc_a = 0;
-static volatile int16_t g_last_enc_b = 0;
-static tof_pack_t g_latest_tof = {0, 0, 0};
-static volatile bool g_tof_valid = false;
+/* --- IMU & Heading State --- */
+static volatile float g_current_heading_rad = 0.0f; /* Drift-free yaw [rad, -pi..pi] | W: imu_task via set_current_heading_rad | R: vMotorController, vHeadingTestTask, vTelemetryTask, main_task */
+static volatile float g_target_heading_rad = 0.0f;  /* Active target yaw [rad, -pi..pi] | W: main_task via set_target_heading_rad | R: vHeadingTestTask, vTelemetryTask */
+static volatile float g_current_gyro_z_rads = 0.0f; /* Calibrated gyro Z rate [rad/s] | W: imu_task via set_current_gyro_z_rads | R: vHeadingTestTask, vTelemetryTask */
+static volatile float gyro_z_scale = 1.011f;        /* Empirical gyro Z scale factor [unitless] | W: main_task (gs) | R: imu_task */
+static volatile float imu_comp_alpha = 1.0f;        /* Complementary filter alpha (1.0=gyro-only) | W: main_task (ha) | R: imu_task */
+static volatile bool  imu_heading_ready = false;    /* True after boot gyro/mag bias cal | W: imu_task | R: vMotorController, vTelemetryTask, main_task */
+static volatile bool  recal_imu_flag = false;       /* Request IMU bias recalibration | W: main_task (gc), imu_task | R: imu_task */
+static volatile bool  reset_heading_flag = false;   /* Request heading reset to requested_heading_deg | W: set_heading_deg (hr,1), imu_task | R: imu_task */
+static volatile float requested_heading_deg = 0.0f; /* Heading reset value [deg] | W: set_heading_deg | R: imu_task */
+static volatile bool  mag_diff_sr_enabled = false;  /* Mag 50 Hz diff SET/RESET vs 100 Hz AUTO_SR | W: main_task (sr) | R: imu_task */
+static volatile bool  mag_degauss_flag = false;     /* Request on-demand mag degauss | W: main_task (dg), imu_task | R: imu_task */
+static volatile bool  heading_diag_enabled = false; /* 25 Hz 6-channel drift stream toggle | W: main_task (HD) | R: imu_task */
+
+/* --- Mode, Safety & Heading-Test Flags --- */
+volatile bool heading_test_enabled = false;         /* Heading test task active | W: main_task (HT/J/T), ota_receiver.c | R: vHeadingTestTask, vLocalNavigationTask, vTelemetryTask, main_task */
+volatile bool motioncal_stream_enabled = false;     /* MotionCal raw stream active | W: main_task (MC), ota_receiver.c | R: vMotionCalTask, imu_task */
+volatile bool telemetry_enabled = false;            /* Binary CRC-16 telemetry active | W: main_task (TEL), ota_receiver.c | R: vTelemetryTask */
+static volatile bool  testmode = false;             /* Open-loop constant wheel speed test | W: main_task (T/HT) | R: vMotorController, vHeadingTestTask, vTelemetryTask */
+static volatile bool  is_robot_flipped = false;     /* Upside-down safety latch (acc_z < -7 m/s^2) | W: xOrientationCheckTask | R: vMotorController, vHeadingTestTask, vTelemetryTask, main_task */
+static volatile float user_target_speed_ms = 0.0f;  /* Testmode wheel setpoint [m/s] | W: main_task (s/v/T) | R: vMotorController */
+static volatile float heading_test_trim_sign = -1.0f; /* Heading PID trim polarity (+/-1) | W: main_task (hs) | R: vHeadingTestTask */
+static volatile bool  heading_test_reset_filt = false;/* Zero heading PID/LPF state on next tick | W: main_task (HT/M,1), vHeadingTestTask | R: vHeadingTestTask */
+static const float heading_test_base_speed_mps = 0.200f; /* Heading test nominal forward speed [m/s] | W: const | R: main_task, vHeadingTestTask */
+
+/* --- Wheel Calibration & Telemetry Snapshots --- */
+static volatile float   g_wheel_scale_A = 1.00f;    /* Motor A rolling circumference scale [unitless] | W: main_task (ws) | R: vMotorController */
+static volatile float   g_wheel_scale_B = 1.00f;    /* Motor B rolling circumference scale [unitless] | W: main_task (ws) | R: vMotorController */
+static volatile int16_t g_last_enc_a = 0;           /* Latest 10 ms encoder A delta [ticks] | W: vMotorController | R: vTelemetryTask */
+static volatile int16_t g_last_enc_b = 0;           /* Latest 10 ms encoder B delta [ticks] | W: vMotorController | R: vTelemetryTask */
+static tof_pack_t       g_latest_tof = {0, 0, 0};   /* Cached ToF sample when xTofQueue popped [mm] | W: tof_task | R: vTelemetryTask */
+static volatile bool    g_tof_valid = false;        /* True once g_latest_tof has a valid sample | W: tof_task | R: vTelemetryTask */
 
 
 /* ==========================================================================
@@ -82,15 +85,15 @@ BaseType_t TaskHandler_Init(void)
     xJoystickQueue = xQueueCreate(5, 32);
 
 
-    status = xTaskCreate(tof_task, "TOFTask", 512, NULL, 2, &tof_task_handler);
+    status = xTaskCreate(tof_task, "TOFTask", 512, NULL, 2, NULL);
 #if !TOF_ISOLATION_TEST
-    status = xTaskCreate(imu_task, "IMUTask", 512, NULL, 3, &imu_task_handler);
-    status = xTaskCreate(main_task, "MainTask", 512, NULL, 2, &main_task_handler);
-    status = xTaskCreate(xOrientationCheckTask, "orientationtask", 256, NULL, 1, &orientation_task_handler);
-    status = xTaskCreate(vLocalNavigationTask, "LocalNav", 512, NULL, 2, &local_navigation_task_handler);
+    status = xTaskCreate(imu_task, "IMUTask", 512, NULL, 3, NULL);
+    status = xTaskCreate(main_task, "MainTask", 512, NULL, 2, NULL);
+    status = xTaskCreate(xOrientationCheckTask, "orientationtask", 256, NULL, 1, NULL);
+    status = xTaskCreate(vLocalNavigationTask, "LocalNav", 512, NULL, 2, NULL);
     status = xTaskCreate(vMotorController, "motorCtrl", 512, NULL, 3, &motor_task_handler);
-    /* Test/utility tasks (vHeadingTestTask, vMotionCalTask, vJoystickTask) are created on demand
-     * from main_task (HT,1 / MC,1 / J,1) and self-delete on disable to conserve heap RAM. */
+    /* Test/utility tasks (vHeadingTestTask, vMotionCalTask, vJoystickTask, vTelemetryTask)
+     * are created on demand from main_task (HT,1 / MC,1 / J,1 / TEL,1) and self-delete on disable. */
 #endif
     printf("Initialised TASKS%s | Free heap: %u B\r\n",
            TOF_ISOLATION_TEST ? " (TOF ISOLATION TEST)" : "",
@@ -143,6 +146,10 @@ static void SelfDelete_IfDisabled(volatile bool *flag, TaskHandle_t *handle, con
         vTaskDelete(NULL);
     }
     taskEXIT_CRITICAL();
+}
+
+void makeGrid(int rows, int col){
+
 }
 
 /* ==========================================================================
@@ -280,6 +287,8 @@ void imu_task(void *parameters)
 {
     (void)parameters;
 
+    static MMC5983MA_t myMag;               /* SPI1 mag driver state (.bss, owned solely by imu_task) | W: imu_task | R: imu_task */
+    static ISM330DHCX_Object_t ism330dhcx_obj; /* SPI1 IMU driver state (.bss, owned solely by imu_task) | W: imu_task | R: imu_task */
     imu_pack_t imu_data = {0};
     ISM330DHCX_Axes_t gyro_data = {0};
     ISM330DHCX_Axes_t acc_data = {0};
@@ -429,9 +438,6 @@ void imu_task(void *parameters)
             float off_uT[3]   = {0.0f, 0.0f, 0.0f};
             bool want_auto_sr = !mag_diff_sr_enabled;
             if (MMC5983_DegaussAndMeasureOffset(&myMag, field_uT, off_uT, want_auto_sr)) {
-                g_mag_bridge_offset_uT[0] = off_uT[0];
-                g_mag_bridge_offset_uT[1] = off_uT[1];
-                g_mag_bridge_offset_uT[2] = off_uT[2];
                 float b_norm = sqrtf((field_uT[0] * field_uT[0]) +
                                      (field_uT[1] * field_uT[1]) +
                                      (field_uT[2] * field_uT[2]));
@@ -606,9 +612,6 @@ void imu_task(void *parameters)
                     uT_x = 0.5f * (diff_set_uT[0] - rst_x);
                     uT_y = 0.5f * (diff_set_uT[1] - rst_y);
                     uT_z = 0.5f * (diff_set_uT[2] - rst_z);
-                    g_mag_bridge_offset_uT[0] = 0.5f * (diff_set_uT[0] + rst_x);
-                    g_mag_bridge_offset_uT[1] = 0.5f * (diff_set_uT[1] + rst_y);
-                    g_mag_bridge_offset_uT[2] = 0.5f * (diff_set_uT[2] + rst_z);
                     mag_sample_valid = true;
                 }
                 diff_sr_expect_reset = false;
@@ -667,6 +670,7 @@ void imu_task(void *parameters)
             gyro_only_deg = 0.0f;
             heading_init = true;
             imu_heading_ready = true;
+            OTA_ConfirmCurrentImage();
             printf(">>> IMU Ready | Bias: %.3f dps (spr %.3f) | Scale: %.3f | Tilt: R=%.1f P=%.1f deg | Mag0: %.1f deg | |B|: %.1f uT <<<\r\n",
                    gyro_z_bias_dps,
                    gz_max - gz_min,
@@ -842,6 +846,7 @@ void vMotorController(void *parameters)
     while (1)
     {
         vTaskDelayUntil(&xLastWakeTime, xFrequency);
+        IWDG->KR = 0xAAAAU; /* Feed trial watchdog every 10 ms (no-op if IWDG inactive) */
 
         /* Actual elapsed dt from DWT microsecond timer (handles ~44.74 s rollover cleanly) */
         float dt = Elapsed_dt_s(&last_us, 0.010f, 0.002f, 0.050f);
@@ -870,9 +875,6 @@ void vMotorController(void *parameters)
             }
         }
         taskEXIT_CRITICAL();
-
-        latest_cntA = deltas.current_cntA;
-        latest_cntB = deltas.current_cntB;
 
         /* 2. Safety check: disarm or flip forces zero output and clears controller state */
         if (!motors_armed || is_robot_flipped) {
@@ -937,8 +939,6 @@ void vMotorController(void *parameters)
             fabsf(filt_speed_B_ms) < STOP_SPEED_THRESH) {
             scurve_lin.vel = 0.0f;
             scurve_lin.accel = 0.0f;
-            ramped_speed_A_ms = 0.0f;
-            ramped_speed_B_ms = 0.0f;
             filt_speed_A_ms = 0.0f;
             filt_speed_B_ms = 0.0f;
 
@@ -978,17 +978,15 @@ void vLocalNavigationTask(void *parameters)
     {
         vTaskDelayUntil(&xLastWakeTime, xFrequency);
 
-        // Safe 50ms timeout to prevent locking up the loop
+        // Safe 50ms timeout to prevent locking up the loop (dual-queue gate requires both ToF & IMU)
         if (xQueueReceive(xTofQueue, &tof_data, pdMS_TO_TICKS(50)) == pdPASS &&
             xQueueReceive(xImuQueue, &imu_data, pdMS_TO_TICKS(50)) == pdPASS)
         {
-            float current_yaw_rad = imu_data.heading * (M_PI / 180.0f);
+            (void)imu_data;
             float y_left_tof = tof_data.y_left;
             float y_right_tof = tof_data.y_right;
 
-            // 1. Heading & Lateral Error Calculation
-            float theta_err = TARGET_HEADING_RAD - current_yaw_rad;
-
+            // 1. Lateral Error Calculation
             float y_err = y_right_tof - y_left_tof;
 
 			if (y_err > Y_ERR_TOLERANCE_MM) {
@@ -1003,7 +1001,7 @@ void vLocalNavigationTask(void *parameters)
             float v_cmd, omega_cmd;
             compute_wall_pid_velocity(y_err, 0.020f, &v_cmd, &omega_cmd);
 
-            // 4. Inverse Kinematics & Motor Execution
+            // 3. Inverse Kinematics & Motor Execution
             float ang_R, ang_L;
             CalcIK(v_cmd, omega_cmd, &ang_R, &ang_L);
 
@@ -1014,18 +1012,11 @@ void vLocalNavigationTask(void *parameters)
                 Notify_MotorTargets(target_ticks_A, target_ticks_B);
             }
 
-            telemetry_pack_t tel;
-            tel.pose.x = robot_pose.x;
-            tel.pose.y = robot_pose.y;
-			tel.pose.theta = robot_pose.theta;
-            tel.tof = tof_data;
-			tel.imu = imu_data;
-			tel.y_err = y_err;
-			tel.theta_err = theta_err;
-			tel.v_cmd = v_cmd;
-			tel.omega_cmd = omega_cmd;
-			tel.encA = latest_cntA;
-			tel.encB = latest_cntB;
+            telemetry_pack_t tel = {
+                .y_err     = y_err,
+                .v_cmd     = v_cmd,
+                .omega_cmd = omega_cmd
+            };
 
 			if (xTelemetryQueue != NULL) {
 				xQueueOverwrite(xTelemetryQueue, &tel);
@@ -1037,6 +1028,7 @@ void vLocalNavigationTask(void *parameters)
 
 void xOrientationCheckTask(void *parameters)
 {
+    (void)parameters;
     imu_pack_t imu_data;
     TickType_t last_wake = xTaskGetTickCount();
     const TickType_t period = pdMS_TO_TICKS(50);
@@ -1325,6 +1317,17 @@ void main_task(void *parameters)
                 }
             }
 
+            /* --- OVER-THE-AIR FIRMWARE UPDATE: "OTA,1" (disarmed only) --- */
+            else if (sscanf(local_rx_buffer, "OTA,%d", &toggle_val) == 1) {
+                if (toggle_val == 1) {
+                    if (motors_armed) {
+                        printf("Cannot start OTA: disarm motors (M,0) first.\r\n");
+                    } else {
+                        OTA_RunBlockingSession();
+                    }
+                }
+            }
+
             /* --- MOTOR STATE & SPEED --- */
             else if (sscanf(local_rx_buffer, "M,%d", &toggle_val) == 1) {
                 if (toggle_val == 1) {
@@ -1369,7 +1372,7 @@ void main_task(void *parameters)
 
             /* --- FALLBACK --- */
             else {
-                printf("Invalid format. Use: T,0/1 | J,0/1 | HT,0/1 | HD,0/1 | TEL,0/1 | MC,0/1 | h/hd/hs/ha/gs | gc | dg | sr,0/1 | hp/hi/hkd | pA/iA/dA | pB/iB/dB | wp/wi/wd | ws,A,B | M | s/v | odr | usb | hr \r\n");
+                printf("Invalid format. Use: T,0/1 | J,0/1 | HT,0/1 | HD,0/1 | TEL,0/1 | MC,0/1 | OTA,1 | h/hd/hs/ha/gs | gc | dg | sr,0/1 | hp/hi/hkd | pA/iA/dA | pB/iB/dB | wp/wi/wd | ws,A,B | M | s/v | odr | usb | hr \r\n");
             }
         }
     }

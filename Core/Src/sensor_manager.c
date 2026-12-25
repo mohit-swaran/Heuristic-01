@@ -11,24 +11,17 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
-/* Sensor Instances & Calibration Constants ----------------------------------*/
-VL53L0X_Dev_t sensor1 = { .addr = SENSOR_1_ADDR, .xshut_port = TOF1XSHUT_GPIO_Port, .xshut_pin = TOF1XSHUT_Pin, .stop_variable = 0,
-	    .distance_mm = 0};
-VL53L0X_Dev_t sensor2 = { .addr = SENSOR_2_ADDR, .xshut_port = TOF2XSHUT_GPIO_Port, .xshut_pin = TOF2XSHUT_Pin, .stop_variable = 0,
-	    .distance_mm = 0};
-VL53L0X_Dev_t sensor3 = { .addr = SENSOR_3_ADDR, .xshut_port = TOF3XSHUT_GPIO_Port, .xshut_pin = TOF3XSHUT_Pin, .stop_variable = 0,
-	    .distance_mm = 0};
+/* --- VL53L0X ToF Sensor Descriptors --- */
+VL53L0X_Dev_t sensor1 = { .addr = SENSOR_1_ADDR, .xshut_port = TOF1XSHUT_GPIO_Port, .xshut_pin = TOF1XSHUT_Pin, .stop_variable = 0 }; /* Right ToF (0x60) | W: VL53L0X_Init_All, Reset_Locked_Sensor | R: tof_task */
+VL53L0X_Dev_t sensor2 = { .addr = SENSOR_2_ADDR, .xshut_port = TOF2XSHUT_GPIO_Port, .xshut_pin = TOF2XSHUT_Pin, .stop_variable = 0 }; /* Front ToF (0x62) | W: VL53L0X_Init_All, Reset_Locked_Sensor | R: tof_task */
+VL53L0X_Dev_t sensor3 = { .addr = SENSOR_3_ADDR, .xshut_port = TOF3XSHUT_GPIO_Port, .xshut_pin = TOF3XSHUT_Pin, .stop_variable = 0 }; /* Left ToF  (0x64) | W: VL53L0X_Init_All, Reset_Locked_Sensor | R: tof_task */
 
-//Mag configs
-MMC5983MA_t myMag;
-ISM330DHCX_Object_t ism330dhcx_obj;
+/* --- Magnetometer Hard/Soft-Iron Calibration (MotionCal) --- */
+const float offset_x = 69.81f; /* Hard-iron X offset [uT] | W: const | R: imu_task */
+const float offset_y = 7.25f;  /* Hard-iron Y offset [uT] | W: const | R: imu_task */
+const float offset_z = 19.52f; /* Hard-iron Z offset [uT] | W: const | R: imu_task */
 
-// Hard Iron Offsets (uT) — from clean MotionCal capture
-const float offset_x = 69.81f;
-const float offset_y = 7.25f;
-const float offset_z = 19.52f;
-
-// Soft Iron Correction Matrix — from clean MotionCal capture
+/* Soft-iron 3x3 matrix [unitless] | W: const | R: imu_task */
 const float soft_iron[3][3] = {
     {  1.014f,  0.024f,  0.013f },
     {  0.024f,  0.985f, -0.008f },
@@ -39,6 +32,7 @@ const float soft_iron[3][3] = {
  * ISM330DHCX SPI bus wrappers (CS = PA4)
  * -------------------------------------------------------------------------- */
 int32_t BSP_SPI1_WriteReg(uint16_t Addr, uint16_t Reg, uint8_t *pData, uint16_t Len) {
+    (void)Addr;
     HAL_GPIO_WritePin(GPIOA, GPIO_PIN_4, GPIO_PIN_RESET);
     BSP_SPI1_Send((uint8_t*)&Reg, 1);
     int32_t ret = BSP_SPI1_Send(pData, Len);
@@ -47,6 +41,7 @@ int32_t BSP_SPI1_WriteReg(uint16_t Addr, uint16_t Reg, uint8_t *pData, uint16_t 
 }
 
 int32_t BSP_SPI1_ReadReg(uint16_t Addr, uint16_t Reg, uint8_t *pData, uint16_t Len) {
+    (void)Addr;
     uint8_t reg_addr = (uint8_t)Reg | 0x80;
     HAL_GPIO_WritePin(GPIOA, GPIO_PIN_4, GPIO_PIN_RESET);
     BSP_SPI1_Send(&reg_addr, 1);

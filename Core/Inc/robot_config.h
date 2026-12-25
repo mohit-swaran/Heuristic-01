@@ -44,10 +44,6 @@ extern "C" {
 #define DWT_CTRL        (*(volatile uint32_t*) 0xE0001000)
 #define DWT_CYCCNT      (*(volatile uint32_t*) 0xE0001004)
 
-/* Navigation Parameters -----------------------------------------------------*/
-#define TARGET_HEADING_RAD         0.0f
-#define WALL_THRESHOLD_MM          130.0f
-
 /* Exported Types ------------------------------------------------------------*/
 typedef struct {
     float Kp;           // Proportional gain
@@ -83,33 +79,22 @@ typedef struct {
 } robot_pose_t;
 
 typedef struct {
-    tof_pack_t tof;
-    imu_pack_t imu;
-    robot_pose_t pose;
     float y_err;
-    float theta_err;
     float v_cmd;
     float omega_cmd;
-    int16_t encA;
-    int16_t encB;
 } telemetry_pack_t;
 
 typedef struct {
     int16_t deltaA;
     int16_t deltaB;
-    int16_t current_cntA;
-    int16_t current_cntB;
 } EncoderDeltas_t;
 
 /* External Hardware Handles (defined in main.c) -----------------------------*/
-extern I2C_HandleTypeDef  hi2c1;
-extern SPI_HandleTypeDef  hspi1;
-extern TIM_HandleTypeDef  htim2;
-extern TIM_HandleTypeDef  htim3;
-extern TIM_HandleTypeDef  htim5;
-extern UART_HandleTypeDef huart1;
-extern DMA_HandleTypeDef  hdma_usart1_tx;
-extern DMA_HandleTypeDef  hdma_usart1_rx;
+extern I2C_HandleTypeDef  hi2c1;  /* I2C1 400 kHz ToF bus (PB8/PB9) | W: main.c, VL53L0X.c | R: VL53L0X.c */
+extern TIM_HandleTypeDef  htim2;  /* Motor B encoder timer | W: main.c, vMotorController | R: Read_Encoder_Deltas */
+extern TIM_HandleTypeDef  htim3;  /* Motor A/B PWM timer (CH3/CH4) | W: main.c, Move_MotorA/B, motor_cal.c | R: HAL */
+extern TIM_HandleTypeDef  htim5;  /* Motor A encoder timer | W: main.c, vMotorController | R: Read_Encoder_Deltas */
+extern UART_HandleTypeDef huart1; /* USART1 460800 debug/telem/OTA | W: main.c, sys_comm.c, ota_receiver.c | R: sys_comm.c */
 
 #ifdef __cplusplus
 }

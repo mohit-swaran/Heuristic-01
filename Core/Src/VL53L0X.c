@@ -17,7 +17,7 @@
 
 extern I2C_HandleTypeDef hi2c1; // Bring in the I2C handle from main.c
 
-/* Standard ST default tuning table (VL53L0X_load_tuning_settings / Pololu VL53L0X) */
+/* ST default VL53L0X tuning table (80 reg/val pairs) | W: const | R: VL53L0X_Begin */
 static const uint8_t vl53l0x_default_tuning[][2] = {
     {0xFF, 0x01}, {0x00, 0x00}, {0xFF, 0x00}, {0x09, 0x00},
     {0x10, 0x00}, {0x11, 0x00}, {0x24, 0x01}, {0x25, 0xFF},
