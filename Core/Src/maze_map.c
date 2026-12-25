@@ -6,6 +6,7 @@
  */
 
 #include "maze_map.h"
+#include <math.h>
 #include <string.h>
 
 static uint8_t mazecell[MAZE_CELL_N][MAZE_CELL_N];
@@ -92,4 +93,56 @@ bool mazeIsFullyScanned(uint8_t row, uint8_t col){
 		return (((cell | (cell >> 4)) & 0x0Fu) == 0x0Fu);
 	}
 	return false;
+}
+
+static float radToWrappedDeg(float heading_rad) {
+    float deg = heading_rad * (180.0f / (float)M_PI);
+    while (deg > 180.0f)  { deg -= 360.0f; }
+    while (deg < -180.0f) { deg += 360.0f; }
+    return deg;
+}
+
+uint8_t mazeHeadingToDir(float heading_rad){
+    float deg = radToWrappedDeg(heading_rad);
+    uint8_t direction;
+    if (deg >= -45.0f && deg <= 45.0f){
+        direction = DIR_N; 
+    }
+    else if(deg >= 45.0f && deg <= 135.0f){
+         direction = DIR_W; 
+    }
+    else if(deg <= -45.0f && deg >=-135.0f){
+        direction = DIR_E;
+    }
+    else{
+        direction = DIR_S;
+    }
+    return direction;
+}
+
+bool mazeCheckCenter(float pose_x, float pose_y, float heading_rad,
+                     uint8_t *out_row, uint8_t *out_col, uint8_t *out_dir) {
+    long r = lroundf(pose_x / MAZE_CELL_SIZE);
+    long c = lroundf(-pose_y / MAZE_CELL_SIZE);
+    if ((r < 0) || (r >= (long)MAZE_CELL_N) || (c < 0) || (c >= (long)MAZE_CELL_N)) {
+        return false;
+    }
+
+    float err_x = fabsf(pose_x - (float)r * MAZE_CELL_SIZE);
+    float err_y = fabsf((-pose_y) - (float)c * MAZE_CELL_SIZE);
+    if ((err_x > 0.03f) || (err_y > 0.03f)) {
+        return false;
+    }
+
+    float deg        = radToWrappedDeg(heading_rad);
+    float nearest_90 = roundf(deg / 90.0f) * 90.0f;
+    float err_deg    = fabsf(deg - nearest_90);
+    if (err_deg > 15.0f) {
+        return false;
+    }
+
+    if (out_row != NULL) { *out_row = (uint8_t)r; }
+    if (out_col != NULL) { *out_col = (uint8_t)c; }
+    if (out_dir != NULL) { *out_dir = mazeHeadingToDir(heading_rad); }
+    return true;
 }

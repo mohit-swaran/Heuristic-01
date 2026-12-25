@@ -33,5 +33,9 @@ bool mazeIsWall(uint8_t row, uint8_t col, uint8_t dir);
 bool mazeIsKnown(uint8_t row, uint8_t col, uint8_t dir);
 bool mazeIsFullyScanned(uint8_t row, uint8_t col);
 
+uint8_t mazeHeadingToDir(float heading_rad);
+bool mazeCheckCenter(float pose_x, float pose_y, float heading_rad,
+                     uint8_t *out_row, uint8_t *out_col, uint8_t *out_dir);
 
+                            
 #endif /* MAZE_MAP_H_ */
