@@ -1,0 +1,104 @@
+/**
+  ******************************************************************************
+  * @file           : robot_config.h
+  * @brief          : Shared robot configuration constants, macros, and data
+  *                   structures for Heuristic-01.
+  ******************************************************************************
+  */
+
+#ifndef INC_ROBOT_CONFIG_H_
+#define INC_ROBOT_CONFIG_H_
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Includes ------------------------------------------------------------------*/
+#include "main.h"
+#include "stdio.h"
+#include "math.h"
+#include "limits.h"
+#include "string.h"
+#include "stdbool.h"
+
+/* Sensor I2C Addresses & Registers ------------------------------------------*/
+#define VL53L0X_I2C_ADDR    (0x29 << 1) // 0x52 in 8-bit format
+
+#define SENSOR_1_ADDR (0x30 << 1) // 0x60
+#define SENSOR_2_ADDR (0x31 << 1) // 0x62
+#define SENSOR_3_ADDR (0x32 << 1) // 0x64
+
+/* Registers */
+#define REG_I2C_SLAVE_ADDR      0x8A
+
+/* Motor & Kinematics Constants ----------------------------------------------*/
+#define MAX_PWM               4799.0f
+#define CHASSIS_LENGTH        0.10f
+#define WHEEL_DIAMETER_M      0.034f      // 34 mm wheel diameter
+#define ENCODER_TICKS_PER_REV 750.0f      // Ticks per wheel revolution
+#define METERS_TO_TICKS(v_ms) \
+    ((int16_t)(((v_ms) / (M_PI * WHEEL_DIAMETER_M)) * ENCODER_TICKS_PER_REV))
+
+/* DWT Cycle Counter Registers -----------------------------------------------*/
+#define CoreDebug_DEMCR (*(volatile uint32_t*) 0xE000EDFC)
+#define DWT_CTRL        (*(volatile uint32_t*) 0xE0001000)
+#define DWT_CYCCNT      (*(volatile uint32_t*) 0xE0001004)
+
+/* Exported Types ------------------------------------------------------------*/
+typedef struct {
+    float Kp;           // Proportional gain
+    float Ki;           // Integral gain
+    float Kd;           // Derivative gain
+
+    float integral;     // Accumulated error
+    float prev_error;   // Previous error for derivative
+    float max_integral; // Anti-windup limit
+    float max_output;   // Max steering adjustment limit
+    float i_zone;       // >0: freeze integral when |error| > i_zone; 0: always integrate
+} PID_Controller_t;
+
+typedef struct {
+	int x_front;
+	int y_right;
+	int y_left;
+} tof_pack_t;
+
+typedef struct {
+	float acc[3];
+	float gyro[3];
+	float mag[3];
+	float heading;
+} imu_pack_t;
+
+typedef struct {
+    float x;
+    float y;
+    float theta;
+    float v;
+    float omega;
+} robot_pose_t;
+
+typedef struct {
+    float y_err;
+    float v_cmd;
+    float omega_cmd;
+} telemetry_pack_t;
+
+typedef struct {
+    int16_t deltaA;
+    int16_t deltaB;
+} EncoderDeltas_t;
+
+/* External Hardware Handles (defined in main.c) -----------------------------*/
+extern I2C_HandleTypeDef  hi2c1;  /* I2C1 400 kHz ToF bus (PB8/PB9) | W: main.c, VL53L0X.c | R: VL53L0X.c */
+extern TIM_HandleTypeDef  htim2;  /* Motor B encoder timer | W: main.c, vMotorController | R: Read_Encoder_Deltas */
+extern TIM_HandleTypeDef  htim3;  /* Motor A/B PWM timer (CH3/CH4) | W: main.c, Move_MotorA/B, motor_cal.c | R: HAL */
+extern TIM_HandleTypeDef  htim5;  /* Motor A encoder timer | W: main.c, vMotorController | R: Read_Encoder_Deltas */
+extern UART_HandleTypeDef huart1; /* USART1 460800 debug/telem/OTA | W: main.c, sys_comm.c, ota_receiver.c | R: sys_comm.c */
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* INC_ROBOT_CONFIG_H_ */
+

@@ -8,14 +8,6 @@
 #ifndef INC_MMC5983MA_CONST_H_
 #define INC_MMC5983MA_CONST_H_
 
-// Macro for invoking the callback if the function pointer is valid
-#define SAFE_CALLBACK(cb, code) \
-    if (cb != nullptr)          \
-    {                           \
-        cb(code);               \
-    }
-
-
 // Registers definitions
 #define X_OUT_0_REG    0x00
 #define X_OUT_1_REG    0x01
@@ -69,16 +61,5 @@
 #define Z2_MASK                     (3 << 2)
 #define XYZ_0_SHIFT                 10
 #define XYZ_1_SHIFT                 2
-
-typedef enum MMC5983MA_ERROR{
-  NONE,
-  I2C_INITIALIZATION_ERROR,
-  SPI_INITIALIZATION_ERROR,
-  INVALID_DEVICE,
-  BUS_ERROR,
-  INVALID_FILTER_BANDWIDTH,
-  INVALID_CONTINUOUS_FREQUENCY,
-  INVALID_PERIODIC_SAMPLES
-};
 
 #endif /* INC_MMC5983MA_CONST_H_ */

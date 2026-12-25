@@ -11,13 +11,6 @@
 
 // --- Public Functions ---
 
-bool MMC5983_IO_IsConnected(MMC5983MA_IO_t *io)
-{
-    uint8_t response = 0;
-    // 0x2F is the Product ID register for MMC5983MA
-    return MMC5983_IO_ReadSingleByte(io, 0x2F, &response);
-}
-
 bool MMC5983_IO_WriteSingleByte(MMC5983MA_IO_t *io, uint8_t registerAddress, uint8_t value)
 {
     int32_t ret;
@@ -61,27 +54,6 @@ bool MMC5983_IO_ReadSingleByte(MMC5983MA_IO_t *io, uint8_t registerAddress, uint
     return (ret == 0);
 }
 
-bool MMC5983_IO_WriteMultipleBytes(MMC5983MA_IO_t *io, uint8_t registerAddress, uint8_t *buffer, uint8_t length)
-{
-    int32_t ret;
-
-    // Select the device
-    HAL_GPIO_WritePin(io->csPort, io->csPin, GPIO_PIN_RESET);
-
-    // Send Starting Register Address
-    ret = BSP_SPI1_Send(&registerAddress, 1);
-
-    if (ret == 0) {
-        // Burst Write
-        ret = BSP_SPI1_Send(buffer, length);
-    }
-
-    // Deselect the device
-    HAL_GPIO_WritePin(io->csPort, io->csPin, GPIO_PIN_SET);
-
-    return (ret == 0);
-}
-
 bool MMC5983_IO_ReadMultipleBytes(MMC5983MA_IO_t *io, uint8_t registerAddress, uint8_t *buffer, uint8_t length)
 {
     int32_t ret;
@@ -102,24 +74,6 @@ bool MMC5983_IO_ReadMultipleBytes(MMC5983MA_IO_t *io, uint8_t registerAddress, u
     HAL_GPIO_WritePin(io->csPort, io->csPin, GPIO_PIN_SET);
 
     return (ret == 0);
-}
-
-// --- Read-Modify-Write Helpers (These remain logically the same) ---
-
-bool MMC5983_IO_SetRegisterBit(MMC5983MA_IO_t *io, uint8_t registerAddress, uint8_t bitMask)
-{
-    uint8_t value = 0;
-    if (!MMC5983_IO_ReadSingleByte(io, registerAddress, &value)) return false;
-    value |= bitMask;
-    return MMC5983_IO_WriteSingleByte(io, registerAddress, value);
-}
-
-bool MMC5983_IO_ClearRegisterBit(MMC5983MA_IO_t *io, uint8_t registerAddress, uint8_t bitMask)
-{
-    uint8_t value = 0;
-    if (!MMC5983_IO_ReadSingleByte(io, registerAddress, &value)) return false;
-    value &= ~bitMask;
-    return MMC5983_IO_WriteSingleByte(io, registerAddress, value);
 }
 
 bool MMC5983_IO_IsBitSet(MMC5983MA_IO_t *io, uint8_t registerAddress, uint8_t bitMask)
