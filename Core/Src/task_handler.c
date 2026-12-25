@@ -16,7 +16,7 @@
 
 /* Includes ------------------------------------------------------------------*/
 #include "task_handler.h"
-
+#include "maze_map.h"
 
 /* --- RTOS Queues & Active Task Handles --- */
 QueueHandle_t xUartRxQueue;                     /* USART1 RX command queue (5x32 B) | W: HAL_UART_RxCpltCallback (sys_comm.c) | R: main_task */
@@ -77,7 +77,7 @@ BaseType_t TaskHandler_Init(void)
     BaseType_t status;
 
     SysComm_Init();
-
+    mazeInit();
     xTofQueue = xQueueCreate(1, sizeof(tof_pack_t));
     xImuQueue = xQueueCreate(1, sizeof(imu_pack_t));
     xTelemetryQueue = xQueueCreate(1, sizeof(telemetry_pack_t));
@@ -969,6 +969,7 @@ void vLocalNavigationTask(void *parameters)
     (void)parameters;
     tof_pack_t tof_data;
     imu_pack_t imu_data;
+    robot_pose_t pose_snap;
 
     TickType_t xLastWakeTime = xTaskGetTickCount();
     const TickType_t xFrequency = pdMS_TO_TICKS(40); // 25 Hz
@@ -981,7 +982,13 @@ void vLocalNavigationTask(void *parameters)
         // Safe 50ms timeout to prevent locking up the loop (dual-queue gate requires both ToF & IMU)
         if (xQueueReceive(xTofQueue, &tof_data, pdMS_TO_TICKS(50)) == pdPASS &&
             xQueueReceive(xImuQueue, &imu_data, pdMS_TO_TICKS(50)) == pdPASS)
-        {
+        {   
+            taskENTER_CRITICAL();
+            pose_snap = robot_pose;
+            taskEXIT_CRITICAL();
+            mazeUpdateFromTof(pose_snap.x, pose_snap.y, pose_snap.theta,
+                              tof_data.x_front, tof_data.y_left, tof_data.y_right);
+
             (void)imu_data;
             float y_left_tof = tof_data.y_left;
             float y_right_tof = tof_data.y_right;
@@ -1078,6 +1085,8 @@ void main_task(void *parameters)
     int toggle_val = 0;
     int odo_val = 0;
     int hr_val = 0;
+    int mz_val = 0;
+    int mzr_val = 0;
 
     while (1) {
         if (xQueueReceive(xUartRxQueue, local_rx_buffer, portMAX_DELAY) == pdPASS) {
@@ -1369,6 +1378,18 @@ void main_task(void *parameters)
 					printf(">>> Heading Reset Requested <<<\r\n");
 				}
 			}
+            else if(sscanf(local_rx_buffer, "MZR,%d", &mzr_val) == 1){
+                if(mzr_val == 1){
+                    mazeInit();
+                    printf(">>> Maze Reset Requested <<<\r\n");
+                }
+            }
+            else if(sscanf(local_rx_buffer, "MZ,%d", &mz_val) == 1){
+                if (mz_val == 1){
+                    printf(">> Maze Visualization Requested <<\r\n");
+                    mazePrint();
+                }
+            }
 
             /* --- FALLBACK --- */
             else {

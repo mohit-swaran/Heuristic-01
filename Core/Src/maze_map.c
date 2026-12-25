@@ -7,6 +7,7 @@
 
 #include "maze_map.h"
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 static uint8_t mazecell[MAZE_CELL_N][MAZE_CELL_N];
@@ -195,4 +196,45 @@ bool mazeUpdateFromTof(float pose_x, float pose_y, float heading_rad,
     changed |= applyTofReading(r, c, dirTurnLeft(heading_dir),  tof_left_mm);
     changed |= applyTofReading(r, c, dirTurnRight(heading_dir), tof_right_mm);
     return changed;
+}
+
+void mazePrint(void) {
+    for (int r = (int)MAZE_CELL_N - 1; r >= 0; --r) {
+        /* 1. North wall line for row r */
+        for (int c = 0; c < (int)MAZE_CELL_N; ++c) {
+            printf("+");
+            if (mazeIsWall((uint8_t)r, (uint8_t)c, DIR_N)) {
+                printf("---");
+            } else if (mazeIsOpen((uint8_t)r, (uint8_t)c, DIR_N)) {
+                printf("   ");
+            } else {
+                printf(" ? ");
+            }
+        }
+        printf("+\r\n");
+
+        /* 2. West edge (1 char) + cell interior (3 chars) for row r */
+        for (int c = 0; c < (int)MAZE_CELL_N; ++c) {
+            if (mazeIsWall((uint8_t)r, (uint8_t)c, DIR_W)) {
+                printf("|");
+            } else if (mazeIsOpen((uint8_t)r, (uint8_t)c, DIR_W)) {
+                printf(" ");
+            } else {
+                printf("?");
+            }
+
+            if (mazeIsFullyScanned((uint8_t)r, (uint8_t)c)) {
+                printf(" * ");
+            } else {
+                printf("   ");
+            }
+        }
+        printf("|\r\n");
+    }
+
+    /* 3. Bottom (South) outer border of row 0 */
+    for (int c = 0; c < (int)MAZE_CELL_N; ++c) {
+        printf("+---");
+    }
+    printf("+\r\n");
 }

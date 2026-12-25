@@ -41,5 +41,6 @@ bool mazeCheckCenter(float pose_x, float pose_y, float heading_rad,
                      uint8_t *out_row, uint8_t *out_col, uint8_t *out_dir);
 bool mazeUpdateFromTof(float pose_x, float pose_y, float heading_rad,
                        int tof_front_mm, int tof_left_mm, int tof_right_mm);
+void mazePrint(void);
                             
 #endif /* MAZE_MAP_H_ */
