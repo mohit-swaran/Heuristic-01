@@ -103,18 +103,19 @@ static float radToWrappedDeg(float heading_rad) {
     return deg;
 }
 
-static bool applyTofReading(uint8_t r, uint8_t c, uint8_t world_dir, int dist_mm){
+static bool applyTofReading(uint8_t r, uint8_t c, uint8_t world_dir,
+                            int dist_mm, int wall_max_mm, int open_min_mm){
     if(r >= MAZE_CELL_N || c >= MAZE_CELL_N){
         return false;
     }
     if(world_dir == 0 || dist_mm <= 0){
         return false;
     }
-    if(dist_mm <= MAZE_WALL_MAX_MM){
+    if(dist_mm <= wall_max_mm){
         return mazeSetSide(r, c, world_dir, false);
     }
-    else if(dist_mm >= MAZE_OPEN_MIN_MM){
-        return mazeSetSide(r,c, world_dir, true);
+    else if(dist_mm >= open_min_mm){
+        return mazeSetSide(r, c, world_dir, true);
     }
     else{
         return false;
@@ -187,14 +188,24 @@ bool mazeCheckCenter(float pose_x, float pose_y, float heading_rad,
 bool mazeUpdateFromTof(float pose_x, float pose_y, float heading_rad,
                        int tof_front_mm, int tof_left_mm, int tof_right_mm) {
     uint8_t r = 0u, c = 0u, heading_dir = 0u;
-    if (!mazeCheckCenter(pose_x, pose_y, heading_rad, &r, &c, &heading_dir)) {
-        return false;
+    bool changed = false;
+
+    /* Pass 1: Front ToF sampled at cell center */
+    if (mazeCheckCenter(pose_x, pose_y, heading_rad, &r, &c, &heading_dir)) {
+        changed |= applyTofReading(r, c, heading_dir, tof_front_mm,
+                                   MAZE_WALL_MAX_MM, MAZE_OPEN_MIN_MM);
     }
 
-    bool changed = false;
-    changed |= applyTofReading(r, c, heading_dir,               tof_front_mm);
-    changed |= applyTofReading(r, c, dirTurnLeft(heading_dir),  tof_left_mm);
-    changed |= applyTofReading(r, c, dirTurnRight(heading_dir), tof_right_mm);
+    /* Pass 2: +-34 deg diagonal Left/Right ToFs sampled at cell entry (0.10 m look-ahead) */
+    float look_x = pose_x + MAZE_SIDE_LOOKAHEAD_M * cosf(heading_rad);
+    float look_y = pose_y + MAZE_SIDE_LOOKAHEAD_M * sinf(heading_rad);
+    if (mazeCheckCenter(look_x, look_y, heading_rad, &r, &c, &heading_dir)) {
+        changed |= applyTofReading(r, c, dirTurnLeft(heading_dir),  tof_left_mm,
+                                   MAZE_SIDE_WALL_MAX_MM, MAZE_SIDE_OPEN_MIN_MM);
+        changed |= applyTofReading(r, c, dirTurnRight(heading_dir), tof_right_mm,
+                                   MAZE_SIDE_WALL_MAX_MM, MAZE_SIDE_OPEN_MIN_MM);
+    }
+
     return changed;
 }
 
