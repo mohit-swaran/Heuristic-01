@@ -196,14 +196,18 @@ bool mazeUpdateFromTof(float pose_x, float pose_y, float heading_rad,
                                    MAZE_WALL_MAX_MM, MAZE_OPEN_MIN_MM);
     }
 
-    /* Pass 2: +-34 deg diagonal Left/Right ToFs sampled at cell entry (0.10 m look-ahead) */
-    float look_x = pose_x + MAZE_SIDE_LOOKAHEAD_M * cosf(heading_rad);
-    float look_y = pose_y + MAZE_SIDE_LOOKAHEAD_M * sinf(heading_rad);
-    if (mazeCheckCenter(look_x, look_y, heading_rad, &r, &c, &heading_dir)) {
-        changed |= applyTofReading(r, c, dirTurnLeft(heading_dir),  tof_left_mm,
-                                   MAZE_SIDE_WALL_MAX_MM, MAZE_SIDE_OPEN_MIN_MM);
-        changed |= applyTofReading(r, c, dirTurnRight(heading_dir), tof_right_mm,
-                                   MAZE_SIDE_WALL_MAX_MM, MAZE_SIDE_OPEN_MIN_MM);
+    /* Pass 2: +-34 deg diagonal Left/Right ToFs sampled at cell entry (0.10 m look-ahead).
+     * Skip if a wall is directly in front of the nose (<= 100 mm) so we never see through
+     * a front wall into the next cell beyond it. */
+    if (tof_front_mm > MAZE_SIDE_FRONT_CLR_MM) {
+        float look_x = pose_x + MAZE_SIDE_LOOKAHEAD_M * cosf(heading_rad);
+        float look_y = pose_y + MAZE_SIDE_LOOKAHEAD_M * sinf(heading_rad);
+        if (mazeCheckCenter(look_x, look_y, heading_rad, &r, &c, &heading_dir)) {
+            changed |= applyTofReading(r, c, dirTurnLeft(heading_dir),  tof_left_mm,
+                                       MAZE_SIDE_WALL_MAX_MM, MAZE_SIDE_OPEN_MIN_MM);
+            changed |= applyTofReading(r, c, dirTurnRight(heading_dir), tof_right_mm,
+                                       MAZE_SIDE_WALL_MAX_MM, MAZE_SIDE_OPEN_MIN_MM);
+        }
     }
 
     return changed;

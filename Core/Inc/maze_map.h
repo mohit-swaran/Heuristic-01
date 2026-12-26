@@ -15,8 +15,9 @@
 #define MAZE_CELL_SIZE 	    0.18f
 #define MAZE_WALL_MAX_MM        125
 #define MAZE_OPEN_MIN_MM        155
-#define MAZE_SIDE_WALL_MAX_MM   100
-#define MAZE_SIDE_OPEN_MIN_MM   125
+#define MAZE_SIDE_WALL_MAX_MM   120
+#define MAZE_SIDE_OPEN_MIN_MM   155
+#define MAZE_SIDE_FRONT_CLR_MM  100
 #define MAZE_SIDE_LOOKAHEAD_M   0.10f
 #define DIR_N               (1u<<0)
 #define DIR_E               (1u<<1)
