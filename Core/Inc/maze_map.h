@@ -11,7 +11,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-#define MAZE_CELL_N 	    8u
+#define MAZE_CELL_N 	    3u
 #define MAZE_CELL_SIZE 	    0.18f
 #define MAZE_WALL_MAX_MM        125
 #define MAZE_OPEN_MIN_MM        155
